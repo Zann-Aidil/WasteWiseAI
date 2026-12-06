@@ -1,14 +1,14 @@
 import { Tabs } from 'expo-router';
-import { Platform, Text, View, StyleSheet } from 'react-native';
-import { Colors, Typography, Radius } from '../../src/theme/colors';
+import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Colors, Radius } from '../../src/theme/colors';
 
 const TAB_CONFIG = [
-  { name: 'index',     label: 'Beranda',   icon: '🏠' },
-  { name: 'scan',      label: 'Scan AI',   icon: '📸' },
-  { name: 'map',       label: 'Peta',      icon: '🗺️' },
+  { name: 'index', label: 'Beranda', icon: '🏠' },
+  { name: 'scan', label: 'Scan', icon: '📸' },
+  { name: 'map', label: 'Peta', icon: '🗺️' },
   { name: 'community', label: 'Komunitas', icon: '👥' },
-  { name: 'reward',    label: 'Reward',    icon: '🎁' },
-  { name: 'analytics', label: 'Analitik',  icon: '📊' },
+  { name: 'reward', label: 'Reward', icon: '🎁' },
+  { name: 'analytics', label: 'Analitik', icon: '📊' },
 ];
 
 const TabIcon = ({ icon, label, focused }: { icon: string; label: string; focused: boolean }) => (
@@ -20,9 +20,12 @@ const TabIcon = ({ icon, label, focused }: { icon: string; label: string; focuse
 
 const tabStyles = StyleSheet.create({
   iconWrap: {
-    alignItems: 'center', justifyContent: 'center',
-    paddingVertical: 4, paddingHorizontal: 8,
-    borderRadius: Radius.md, minWidth: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: Radius.md,
+    minWidth: 48,
   },
   iconWrapActive: { backgroundColor: Colors.primarySoft },
   icon: { fontSize: 20 },

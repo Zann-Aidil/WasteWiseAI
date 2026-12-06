@@ -1,56 +1,79 @@
-import React, { useRef, useEffect, useState } from 'react';
-import {
-  View, Text, ScrollView, StyleSheet, Animated,
-  Dimensions, TouchableOpacity, StatusBar,
-} from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Colors, Typography, Spacing, Radius, Shadow } from '../theme/colors';
-import { AIInsightBanner, SectionHeader } from '../components/UIComponents';
-import { weeklyChart, wasteComposition, impactStats } from '../data/mockData';
+import { useEffect, useState } from 'react';
+import {
+  Animated,
+  Dimensions,
+  RefreshControl,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { AIInsightBanner, LiveBadge, SectionHeader } from '../components/UIComponents';
+import { useWasteWise } from '../context/WasteWiseContext';
+import { Colors, Radius, Shadow, Spacing, Typography } from '../theme/colors';
 
 const { width } = Dimensions.get('window');
 const CHART_H = 100;
+const PERIOD_TABS = ['7 Hari', '30 Hari', '3 Bulan', '1 Tahun'];
 
 const AnimatedBar = ({ item, maxKg, delay }) => {
-  const anim = useRef(new Animated.Value(0)).current;
+  const [anim] = useState(() => new Animated.Value(0));
   const [showTooltip, setShowTooltip] = useState(false);
+
   useEffect(() => {
+    anim.setValue(0);
     Animated.timing(anim, {
-      toValue: 1, duration: 700, delay, useNativeDriver: false,
+      toValue: 1,
+      duration: 550,
+      delay,
+      useNativeDriver: false,
     }).start();
-  }, []);
-  const barH = anim.interpolate({ inputRange: [0, 1], outputRange: [0, (item.kg / maxKg) * CHART_H] });
+  }, [item.kg, maxKg, delay, anim]);
+
+  const targetH = maxKg > 0 ? Math.max(item.kg > 0 ? 6 : 0, (item.kg / maxKg) * CHART_H) : 0;
+  const barH = anim.interpolate({ inputRange: [0, 1], outputRange: [0, targetH] });
+
   return (
     <View style={barStyles.wrap}>
-      {showTooltip && (
+      {showTooltip ? (
         <View style={barStyles.tooltip}>
           <Text style={barStyles.tooltipText}>{item.kg} kg</Text>
         </View>
-      )}
+      ) : null}
       <TouchableOpacity onPress={() => setShowTooltip(!showTooltip)} activeOpacity={0.8} style={barStyles.barTouch}>
         <Animated.View style={[barStyles.bar, { height: barH, backgroundColor: item.color }]} />
       </TouchableOpacity>
-      <Text style={barStyles.label}>{item.day}</Text>
+      <Text style={barStyles.label}>{item.label}</Text>
     </View>
   );
 };
+
 const barStyles = StyleSheet.create({
-  wrap: { flex: 1, alignItems: 'center', justifyContent: 'flex-end', height: CHART_H + 24, paddingBottom: 0 },
-  barTouch: { width: '80%', height: CHART_H, justifyContent: 'flex-end', alignItems: 'center' },
+  wrap: { flex: 1, alignItems: 'center', justifyContent: 'flex-end', height: CHART_H + 24 },
+  barTouch: { width: '75%', height: CHART_H, justifyContent: 'flex-end', alignItems: 'center' },
   bar: { width: '100%', borderRadius: 4 },
   label: { fontSize: 10, color: Colors.textMuted, marginTop: 4 },
   tooltip: {
-    position: 'absolute', top: -24, backgroundColor: Colors.textPrimary,
-    paddingHorizontal: 6, paddingVertical: 2, borderRadius: Radius.sm, zIndex: 10,
+    position: 'absolute',
+    top: -24,
+    backgroundColor: Colors.textPrimary,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: Radius.sm,
+    zIndex: 10,
   },
   tooltipText: { fontSize: 9, color: Colors.white, fontWeight: Typography.weightBold },
 });
 
-const CompositionBar = ({ item, total }) => {
-  const anim = useRef(new Animated.Value(0)).current;
+const CompositionBar = ({ item }) => {
+  const [anim] = useState(() => new Animated.Value(0));
   useEffect(() => {
-    Animated.timing(anim, { toValue: item.pct / 100, duration: 900, useNativeDriver: false }).start();
-  }, []);
+    Animated.timing(anim, { toValue: item.pct / 100, duration: 700, useNativeDriver: false }).start();
+  }, [item.pct, anim]);
+
   const w = anim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
   return (
     <View style={compStyles.row}>
@@ -63,13 +86,14 @@ const CompositionBar = ({ item, total }) => {
     </View>
   );
 };
+
 const compStyles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  label: { fontSize: Typography.fontSizeXS, color: Colors.textSecondary, width: 50 },
+  label: { fontSize: Typography.fontSizeXS, color: Colors.textSecondary, width: 52 },
   track: { flex: 1, height: 8, backgroundColor: Colors.border, borderRadius: 4, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 4 },
-  pct: { fontSize: Typography.fontSizeXS, fontWeight: Typography.weightBold, width: 32, textAlign: 'right' },
+  pct: { fontSize: Typography.fontSizeXS, fontWeight: Typography.weightBold, width: 34, textAlign: 'right' },
 });
 
 const ImpactCard = ({ item }) => (
@@ -79,145 +103,156 @@ const ImpactCard = ({ item }) => (
   </View>
 );
 
-const PERIOD_TABS = ['7 Hari', '30 Hari', '3 Bulan', '1 Tahun'];
-
 export default function AnalyticsScreen() {
-  const [period, setPeriod] = useState('7 Hari');
-  const maxKg = Math.max(...weeklyChart.map(d => d.kg));
+  const { analytics, analyticsPeriod, setAnalyticsPeriod, syncing, realtimeConnected, refreshAll } = useWasteWise();
 
-  // Stacked donut approximation using color bars
-  const totalPct = wasteComposition.reduce((a, b) => a + b.pct, 0);
+  const chart = analytics?.chart || [];
+  const maxKg = Math.max(0.5, ...chart.map((d) => d.kg));
+  const totalKg = analytics?.total_kg ?? 0;
+  const composition = analytics?.composition || [];
+  const hasComposition = composition.some((c) => c.pct > 0);
+  const impactStats = analytics?.impact_stats || [];
+  const comparison = analytics?.comparison || [];
+  const sdgs = analytics?.sdgs || [];
 
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" />
 
-      {/* Header */}
       <LinearGradient colors={['#F8FAF8', '#EAF3DE']} style={styles.header}>
-        <Text style={styles.headerTitle}>Analitik</Text>
-        <Text style={styles.headerSub}>Data pengelolaan sampah kamu</Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <View>
+            <Text style={styles.headerTitle}>Analitik</Text>
+            <Text style={styles.headerSub}>Statistik real-time dari database MySQL</Text>
+          </View>
+          <LiveBadge label={realtimeConnected ? 'Live' : 'Sync'} online={realtimeConnected} />
+        </View>
 
-        {/* Period tabs */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: Spacing.md }}>
           <View style={styles.periodRow}>
-            {PERIOD_TABS.map(p => (
+            {PERIOD_TABS.map((p) => (
               <TouchableOpacity
                 key={p}
-                style={[styles.periodTab, period === p && styles.periodTabActive]}
-                onPress={() => setPeriod(p)}
+                style={[styles.periodTab, analyticsPeriod === p && styles.periodTabActive]}
+                onPress={() => setAnalyticsPeriod(p)}
               >
-                <Text style={[styles.periodText, period === p && styles.periodTextActive]}>{p}</Text>
+                <Text style={[styles.periodText, analyticsPeriod === p && styles.periodTextActive]}>
+                  {p}
+                </Text>
               </TouchableOpacity>
             ))}
           </View>
         </ScrollView>
       </LinearGradient>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-
-        {/* Chart */}
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl refreshing={syncing} onRefresh={() => refreshAll()} colors={[Colors.primary]} />
+        }
+      >
         <View style={styles.card}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: Spacing.lg }}>
             <View>
               <Text style={styles.cardTitle}>Pemilahan Sampah</Text>
-              <Text style={styles.cardSub}>{period} terakhir</Text>
+              <Text style={styles.cardSub}>{analyticsPeriod} terakhir</Text>
             </View>
             <View style={styles.totalBadge}>
-              <Text style={styles.totalVal}>4,2 kg</Text>
+              <Text style={styles.totalVal}>{totalKg} kg</Text>
               <Text style={styles.totalLabel}>Total</Text>
             </View>
           </View>
 
-          {/* Bar chart */}
           <View style={styles.chartArea}>
-            {/* Y-axis labels */}
             <View style={styles.yAxis}>
-              {[1.0, 0.75, 0.5, 0.25].map(v => (
+              {[1.0, 0.75, 0.5, 0.25].map((v) => (
                 <Text key={v} style={styles.yLabel}>{(maxKg * v).toFixed(1)}</Text>
               ))}
             </View>
-            {/* Bars */}
             <View style={styles.barsArea}>
-              {weeklyChart.map((item, i) => (
-                <AnimatedBar key={i} item={item} maxKg={maxKg} delay={i * 80} />
+              {chart.map((item, i) => (
+                <AnimatedBar key={`${analyticsPeriod}-${i}`} item={item} maxKg={maxKg} delay={i * 60} />
               ))}
             </View>
           </View>
-          <Text style={styles.chartHint}>💡 Ketuk bar untuk lihat detail</Text>
+          <Text style={styles.chartHint}>💡 Ketuk bar untuk melihat jumlah kg per periode</Text>
         </View>
 
-        {/* Composition */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Komposisi Sampah</Text>
-          <Text style={styles.cardSub}>Berdasarkan jenis yang disetor</Text>
+          <Text style={styles.cardSub}>Proporsi berdasarkan scan periode {analyticsPeriod}</Text>
 
-          {/* Stacked color bar */}
           <View style={styles.stackedBar}>
-            {wasteComposition.map((item, i) => (
-              <View
-                key={i}
-                style={{
-                  flex: item.pct,
-                  backgroundColor: item.color,
-                  borderRadius: i === 0 ? Radius.sm : i === wasteComposition.length - 1 ? Radius.sm : 0,
-                }}
-              />
-            ))}
+            {hasComposition ? (
+              composition
+                .filter((c) => c.pct > 0)
+                .map((item, i, arr) => (
+                  <View
+                    key={item.label}
+                    style={{
+                      flex: item.pct,
+                      backgroundColor: item.color,
+                      borderTopLeftRadius: i === 0 ? Radius.sm : 0,
+                      borderBottomLeftRadius: i === 0 ? Radius.sm : 0,
+                      borderTopRightRadius: i === arr.length - 1 ? Radius.sm : 0,
+                      borderBottomRightRadius: i === arr.length - 1 ? Radius.sm : 0,
+                    }}
+                  />
+                ))
+            ) : (
+              <View style={{ flex: 1, backgroundColor: Colors.border }} />
+            )}
           </View>
 
           <View style={{ marginTop: Spacing.md }}>
-            {wasteComposition.map((item, i) => (
-              <CompositionBar key={i} item={item} total={totalPct} />
+            {composition.map((item) => (
+              <CompositionBar key={item.label} item={item} />
             ))}
           </View>
         </View>
 
-        {/* Impact */}
         <SectionHeader title="Dampak Lingkungan Kumulatif" />
         <View style={styles.impactGrid}>
-          {impactStats.map((item, i) => <ImpactCard key={i} item={item} />)}
+          {impactStats.map((item, i) => (
+            <ImpactCard key={i} item={item} />
+          ))}
         </View>
 
-        {/* AI Prediction */}
         <AIInsightBanner
-          title="Prediksi AI — Bulan Juli 2045"
-          message="Berdasarkan tren 3 bulan terakhir, kamu diprediksi mencapai 22 kg pemilahan di bulan Juli. Tingkatkan frekuensi setor organik untuk melampaui target komunitas 25 kg."
+          title={analytics?.insight?.title || 'Proyeksi Capaian'}
+          message={analytics?.insight?.message || 'Catat sampah lewat tab Scan untuk melihat proyeksi.'}
           icon="📈"
           color={Colors.teal}
         />
 
-        {/* Monthly comparison */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Perbandingan Bulanan</Text>
-          <Text style={styles.cardSub}>Kamu vs rata-rata komunitas</Text>
-          {[
-            { label: 'Sampah dipilah', you: 18.4, avg: 12.1, unit: 'kg' },
-            { label: 'Poin diperoleh', you: 1850, avg: 1100, unit: 'pts' },
-            { label: 'Scan AI dilakukan', you: 34, avg: 20, unit: 'kali' },
-            { label: 'CO₂ dihemat', you: 3.1, avg: 2.0, unit: 'kg' },
-          ].map((row, i) => (
-            <View key={i} style={styles.compRow}>
-              <Text style={styles.compLabel}>{row.label}</Text>
-              <View style={styles.compBars}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.compVal}>{row.you} {row.unit}</Text>
-                  <View style={styles.compTrack}>
-                    <View style={[styles.compFill, {
-                      width: '100%', backgroundColor: Colors.primary,
-                    }]} />
+          <Text style={styles.cardTitle}>Perbandingan Komunitas</Text>
+          <Text style={styles.cardSub}>Capaian kamu vs rata-rata warga di database</Text>
+          {comparison.map((row, i) => {
+            const maxVal = Math.max(1, row.you, row.avg);
+            const youPct = Math.round((row.you / maxVal) * 100);
+            const avgPct = Math.round((row.avg / maxVal) * 100);
+            return (
+              <View key={i} style={styles.compRow}>
+                <Text style={styles.compLabel}>{row.label}</Text>
+                <View style={styles.compBars}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.compVal}>{row.you} {row.unit}</Text>
+                    <View style={styles.compTrack}>
+                      <View style={[styles.compFill, { width: `${youPct}%`, backgroundColor: Colors.primary }]} />
+                    </View>
                   </View>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.compVal, { color: Colors.textMuted }]}>{row.avg} {row.unit}</Text>
-                  <View style={styles.compTrack}>
-                    <View style={[styles.compFill, {
-                      width: `${(row.avg / row.you) * 100}%`, backgroundColor: Colors.border,
-                    }]} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.compVal, { color: Colors.textMuted }]}>{row.avg} {row.unit}</Text>
+                    <View style={styles.compTrack}>
+                      <View style={[styles.compFill, { width: `${avgPct}%`, backgroundColor: Colors.border }]} />
+                    </View>
                   </View>
                 </View>
               </View>
-            </View>
-          ))}
+            );
+          })}
           <View style={styles.compLegend}>
             <View style={styles.compLegendItem}>
               <View style={[styles.compLegendDot, { backgroundColor: Colors.primary }]} />
@@ -225,20 +260,15 @@ export default function AnalyticsScreen() {
             </View>
             <View style={styles.compLegendItem}>
               <View style={[styles.compLegendDot, { backgroundColor: Colors.border }]} />
-              <Text style={styles.compLegendText}>Rata-rata komunitas</Text>
+              <Text style={styles.compLegendText}>Rata-rata warga</Text>
             </View>
           </View>
         </View>
 
-        {/* SDG contribution */}
         <View style={[styles.card, { marginBottom: 0 }]}>
           <Text style={styles.cardTitle}>Kontribusi SDGs</Text>
-          <Text style={styles.cardSub}>Dampak terhadap tujuan pembangunan berkelanjutan</Text>
-          {[
-            { num: '11', title: 'Kota Berkelanjutan', pct: 78, color: Colors.amber },
-            { num: '12', title: 'Produksi Bertanggung Jawab', pct: 85, color: Colors.primary },
-            { num: '13', title: 'Penanganan Perubahan Iklim', pct: 62, color: Colors.teal },
-          ].map((sdg, i) => (
+          <Text style={styles.cardSub}>Dihitung dinamis dari aktivitas pemilahanmu</Text>
+          {sdgs.map((sdg, i) => (
             <View key={i} style={styles.sdgRow}>
               <View style={[styles.sdgNum, { backgroundColor: sdg.color }]}>
                 <Text style={styles.sdgNumText}>{sdg.num}</Text>
@@ -255,7 +285,6 @@ export default function AnalyticsScreen() {
             </View>
           ))}
         </View>
-
       </ScrollView>
     </View>
   );
@@ -268,45 +297,63 @@ const styles = StyleSheet.create({
   headerSub: { fontSize: Typography.fontSizeSM, color: Colors.textMuted, marginTop: 2 },
   periodRow: { flexDirection: 'row', gap: Spacing.sm, paddingBottom: Spacing.xs },
   periodTab: {
-    paddingHorizontal: 14, paddingVertical: 6, borderRadius: Radius.full,
-    backgroundColor: Colors.white, borderWidth: 0.5, borderColor: Colors.border,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.white,
+    borderWidth: 0.5,
+    borderColor: Colors.border,
   },
   periodTabActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   periodText: { fontSize: Typography.fontSizeSM, color: Colors.textMuted },
   periodTextActive: { color: Colors.white, fontWeight: Typography.weightSemiBold },
 
   content: { padding: Spacing.lg, paddingBottom: 100, gap: Spacing.md },
-
   card: {
-    backgroundColor: Colors.white, borderRadius: Radius.xl,
-    padding: Spacing.lg, borderWidth: 0.5, borderColor: Colors.border, ...Shadow.sm,
+    backgroundColor: Colors.white,
+    borderRadius: Radius.xl,
+    padding: Spacing.lg,
+    borderWidth: 0.5,
+    borderColor: Colors.border,
+    ...Shadow.sm,
   },
   cardTitle: { fontSize: Typography.fontSizeMD, fontWeight: Typography.weightSemiBold, color: Colors.textPrimary },
   cardSub: { fontSize: Typography.fontSizeXS, color: Colors.textMuted, marginTop: 2 },
   totalBadge: {
-    backgroundColor: Colors.primarySoft, borderRadius: Radius.md,
-    paddingHorizontal: 12, paddingVertical: 6, alignItems: 'center',
+    backgroundColor: Colors.primarySoft,
+    borderRadius: Radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    alignItems: 'center',
   },
   totalVal: { fontSize: Typography.fontSizeLG, fontWeight: Typography.weightBlack, color: Colors.primary },
   totalLabel: { fontSize: 9, color: Colors.primary },
 
   chartArea: { flexDirection: 'row', alignItems: 'flex-end', height: CHART_H + 24, marginTop: Spacing.md },
-  yAxis: { justifyContent: 'space-between', height: CHART_H, paddingRight: 4 },
+  yAxis: { justifyContent: 'space-between', height: CHART_H, paddingRight: 6 },
   yLabel: { fontSize: 9, color: Colors.textMuted },
   barsArea: { flex: 1, flexDirection: 'row', alignItems: 'flex-end', height: CHART_H + 24 },
   chartHint: { fontSize: Typography.fontSizeXS, color: Colors.textMuted, textAlign: 'center', marginTop: Spacing.sm },
 
   stackedBar: {
-    flexDirection: 'row', height: 12, borderRadius: Radius.sm,
-    overflow: 'hidden', marginTop: Spacing.md, marginBottom: Spacing.xs,
+    flexDirection: 'row',
+    height: 12,
+    borderRadius: Radius.sm,
+    overflow: 'hidden',
+    marginTop: Spacing.md,
+    marginBottom: Spacing.xs,
   },
 
   impactGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   impactCard: {
     width: (width - Spacing.lg * 2 - Spacing.sm * 2) / 3,
-    backgroundColor: Colors.white, borderRadius: Radius.lg,
-    padding: Spacing.md, alignItems: 'center',
-    borderWidth: 0.5, borderColor: Colors.border, ...Shadow.sm,
+    backgroundColor: Colors.white,
+    borderRadius: Radius.lg,
+    padding: Spacing.md,
+    alignItems: 'center',
+    borderWidth: 0.5,
+    borderColor: Colors.border,
+    ...Shadow.sm,
   },
   impactVal: { fontSize: Typography.fontSizeMD, fontWeight: Typography.weightBlack },
   impactLabel: { fontSize: 10, color: Colors.textMuted, textAlign: 'center', marginTop: 3 },
@@ -317,7 +364,14 @@ const styles = StyleSheet.create({
   compVal: { fontSize: Typography.fontSizeXS, fontWeight: Typography.weightSemiBold, color: Colors.primary, marginBottom: 3 },
   compTrack: { height: 6, backgroundColor: Colors.border, borderRadius: 3, overflow: 'hidden' },
   compFill: { height: '100%', borderRadius: 3 },
-  compLegend: { flexDirection: 'row', gap: Spacing.lg, marginTop: Spacing.sm, paddingTop: Spacing.sm, borderTopWidth: 0.5, borderTopColor: Colors.border },
+  compLegend: {
+    flexDirection: 'row',
+    gap: Spacing.lg,
+    marginTop: Spacing.sm,
+    paddingTop: Spacing.sm,
+    borderTopWidth: 0.5,
+    borderTopColor: Colors.border,
+  },
   compLegendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   compLegendDot: { width: 8, height: 8, borderRadius: 4 },
   compLegendText: { fontSize: Typography.fontSizeXS, color: Colors.textMuted },

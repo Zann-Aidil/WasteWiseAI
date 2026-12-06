@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "WasteWiseAI",
-    "slug": "WasteWiseAI",
+    "name": "WasteWise",
+    "slug": "WasteWise",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "wastewiseai",
+    "scheme": "wastewise",
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/expo.icon"
@@ -25,11 +25,24 @@
     },
     "plugins": [
       "expo-router",
-      "expo-sqlite",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Izinkan WasteWise mengakses kamera untuk memindai sampah dan QR."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Izinkan WasteWise mengakses galeri foto untuk memilih gambar sampah.",
+          "cameraPermission": "Izinkan WasteWise mengakses kamera untuk mengambil foto sampah.",
+          "microphonePermission": false
+        }
+      ],
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#E8F5E9",
           "android": {
             "image": "./assets/images/splash-icon.png",
             "imageWidth": 76

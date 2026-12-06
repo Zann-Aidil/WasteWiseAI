@@ -1,22 +1,36 @@
 import React, { useState } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet,
-  ScrollView, Modal, Dimensions, StatusBar, Alert,
+  ActivityIndicator,
+  Dimensions,
+  Modal,
+  RefreshControl,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Colors, Typography, Spacing, Radius, Shadow } from '../theme/colors';
 import { SectionHeader } from '../components/UIComponents';
-import { rewardItems, userData } from '../data/mockData';
+import { useAuth } from '../context/AuthContext';
+import { useWasteWise } from '../context/WasteWiseContext';
+import { Colors, Radius, Shadow, Spacing, Typography } from '../theme/colors';
+import { showNotice } from '../utils/feedback';
 
 const { width } = Dimensions.get('window');
 
 const EMOJI_MAP = {
-  zap: '⚡', 'shopping-bag': '🛍️', book: '📚',
-  feather: '🌱', navigation: '🚌', wifi: '📡',
+  zap: '⚡',
+  'shopping-bag': '🛍️',
+  book: '📚',
+  feather: '🌱',
+  navigation: '🚌',
+  wifi: '📡',
 };
 
 const RewardCard = ({ item, userPoints, onRedeem }) => {
-  const canRedeem = userPoints >= item.points;
+  const canRedeem = userPoints >= item.points && item.stock_count > 0;
   return (
     <TouchableOpacity
       style={[styles.rewardCard, !canRedeem && styles.rewardCardDisabled]}
@@ -24,7 +38,7 @@ const RewardCard = ({ item, userPoints, onRedeem }) => {
       activeOpacity={canRedeem ? 0.85 : 1}
     >
       <View style={[styles.rewardIconBox, { backgroundColor: item.colorSoft }]}>
-        <Text style={{ fontSize: 26 }}>{EMOJI_MAP[item.icon] || '🎁'}</Text>
+        <Text style={{ fontSize: 26 }}>{item.emoji || EMOJI_MAP[item.icon] || '🎁'}</Text>
       </View>
       <Text style={styles.rewardTitle}>{item.title}</Text>
       <Text style={styles.rewardValue}>{item.value}</Text>
@@ -34,35 +48,39 @@ const RewardCard = ({ item, userPoints, onRedeem }) => {
             🪙 {item.points} pts
           </Text>
         </View>
-        <View style={[styles.stockBadge, {
-          backgroundColor: item.stock === 'Terbatas' ? Colors.dangerSoft : Colors.successSoft,
-        }]}>
-          <Text style={[styles.stockText, {
-            color: item.stock === 'Terbatas' ? Colors.danger : Colors.success,
-          }]}>{item.stock}</Text>
+        <View
+          style={[
+            styles.stockBadge,
+            { backgroundColor: item.stock === 'Terbatas' ? Colors.dangerSoft : Colors.successSoft },
+          ]}
+        >
+          <Text
+            style={[
+              styles.stockText,
+              { color: item.stock === 'Terbatas' ? Colors.danger : Colors.success },
+            ]}
+          >
+            {item.stock}
+          </Text>
         </View>
       </View>
-      {!canRedeem && (
+      {!canRedeem ? (
         <View style={styles.lockedOverlay}>
-          <Text style={styles.lockedText}>🔒 Poin kurang {item.points - userPoints}</Text>
+          <Text style={styles.lockedText}>
+            {item.stock_count <= 0 ? 'Stok habis' : `🔒 Poin kurang ${item.points - userPoints}`}
+          </Text>
         </View>
-      )}
+      ) : null}
     </TouchableOpacity>
   );
 };
 
-// ✅ FIX 1: Hapus guard "if (!item) return null" yang menyebabkan
-//    ConfirmModal me-render null saat selectedItem di-set,
-//    lalu crash saat modal menutup & selectedItem sudah null tapi
-//    render masih berjalan sebentar. Perbaikan: pakai kondisi
-//    "visible && item" agar modal hanya mount ketika item tersedia,
-//    dan tambahkan optional chaining (?.) sebagai lapisan keamanan.
-const ConfirmModal = ({ item, visible, onConfirm, onCancel }) => (
+const ConfirmModal = ({ item, visible, loading, onConfirm, onCancel }) => (
   <Modal visible={visible && !!item} transparent animationType="fade">
     <View style={styles.modalOverlay}>
       <View style={styles.modalCard}>
         <Text style={{ fontSize: 48, textAlign: 'center', marginBottom: Spacing.md }}>
-          {EMOJI_MAP[item?.icon] || '🎁'}
+          {item?.emoji || EMOJI_MAP[item?.icon] || '🎁'}
         </Text>
         <Text style={styles.modalTitle}>Tukar Poin?</Text>
         <Text style={styles.modalSub}>
@@ -77,12 +95,16 @@ const ConfirmModal = ({ item, visible, onConfirm, onCancel }) => (
           <Text style={styles.modalInfoVal}>{item?.value}</Text>
         </View>
         <View style={styles.modalActions}>
-          <TouchableOpacity style={styles.modalCancel} onPress={onCancel}>
+          <TouchableOpacity style={styles.modalCancel} onPress={onCancel} disabled={loading}>
             <Text style={styles.modalCancelText}>Batal</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={onConfirm} style={{ flex: 1 }}>
+          <TouchableOpacity onPress={onConfirm} style={{ flex: 1 }} disabled={loading}>
             <LinearGradient colors={Colors.gradientCard} style={styles.modalConfirm}>
-              <Text style={styles.modalConfirmText}>Tukar Sekarang</Text>
+              {loading ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <Text style={styles.modalConfirmText}>Tukar Sekarang</Text>
+              )}
             </LinearGradient>
           </TouchableOpacity>
         </View>
@@ -93,9 +115,12 @@ const ConfirmModal = ({ item, visible, onConfirm, onCancel }) => (
 
 const HistoryItem = ({ emoji, title, pts, date, type }) => (
   <View style={styles.histItem}>
-    <View style={[styles.histIcon, {
-      backgroundColor: type === 'earn' ? Colors.successSoft : Colors.amberSoft,
-    }]}>
+    <View
+      style={[
+        styles.histIcon,
+        { backgroundColor: type === 'earn' ? Colors.successSoft : Colors.amberSoft },
+      ]}
+    >
       <Text style={{ fontSize: 16 }}>{emoji}</Text>
     </View>
     <View style={{ flex: 1 }}>
@@ -109,70 +134,89 @@ const HistoryItem = ({ emoji, title, pts, date, type }) => (
 );
 
 export default function RewardScreen() {
-  const [points, setPoints] = useState(userData.greenPoints);
+  const { user } = useAuth();
+  const { rewardsData, syncing, refreshAll, redeemReward } = useWasteWise();
+
   const [selectedItem, setSelectedItem] = useState(null);
   const [modalVisible, setModalVisible] = useState(false);
+  const [redeeming, setRedeeming] = useState(false);
   const [tab, setTab] = useState('catalog');
+
+  const stats = rewardsData?.stats || {
+    available_points: user?.green_points || 0,
+    total_earned: user?.total_points_earned || 0,
+    total_spent: user?.total_points_spent || 0,
+    claimed_count: 0,
+  };
+
+  const catalog = rewardsData?.catalog || [];
+  const history = rewardsData?.history || [];
+  const redemptions = rewardsData?.redemptions || [];
+  const missions = rewardsData?.missions || [];
+  const dailyMissions = missions.filter((m) => m.period_type === 'daily');
+  const weeklyMissions = missions.filter((m) => m.period_type === 'weekly');
 
   const handleRedeem = (item) => {
     setSelectedItem(item);
     setModalVisible(true);
   };
 
-  // ✅ FIX 2: Simpan referensi item sebelum reset state agar Alert.alert
-  //    masih bisa membaca title dari item yang benar. Dulu, setSelectedItem(null)
-  //    dipanggil sebelum Alert sehingga selectedItem sudah null saat closure
-  //    mengaksesnya (inilah sumber error: "Cannot read property 'points' of null").
-  const confirmRedeem = () => {
-    if (!selectedItem) return; // guard defensif
-    const item = selectedItem;             // simpan referensi lokal
-    setModalVisible(false);
-    setPoints(prev => prev - item.points);
-    setSelectedItem(null);                 // reset setelah kalkulasi selesai
-    Alert.alert('🎉 Berhasil!', `${item.title} berhasil ditukar! Cek email atau aplikasi mitra untuk klaim reward.`);
+  const confirmRedeem = async () => {
+    if (!selectedItem) return;
+    const item = selectedItem;
+    setRedeeming(true);
+    try {
+      const res = await redeemReward(item.id);
+      setModalVisible(false);
+      setSelectedItem(null);
+      showNotice(
+        '🎉 Berhasil Ditukar!',
+        `${res.reward_title} berhasil diklaim.\nKode Voucher: ${res.voucher_code}\n\nSaldo poin otomatis diperbarui di database.`
+      );
+    } catch (err) {
+      showNotice('Penukaran Gagal', err.message || 'Coba lagi.');
+    } finally {
+      setRedeeming(false);
+    }
   };
 
-  // ✅ FIX 3: cancelRedeem yang aman — tutup modal dulu, lalu delay reset
-  //    item supaya animasi fade-out Modal tidak crash karena item tiba-tiba null.
   const cancelRedeem = () => {
     setModalVisible(false);
-    setTimeout(() => setSelectedItem(null), 300);
+    setTimeout(() => setSelectedItem(null), 250);
   };
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="light-content" backgroundColor="#1B5E20" />
 
-      {/* Hero */}
       <LinearGradient colors={['#1B5E20', '#00897B']} style={styles.hero}>
-        <Text style={styles.heroLabel}>Green Points Kamu</Text>
-        <Text style={styles.heroPoints}>{points.toLocaleString()}</Text>
+        <Text style={styles.heroLabel}>Green Points Kamu (Live MySQL)</Text>
+        <Text style={styles.heroPoints}>{stats.available_points.toLocaleString()}</Text>
         <Text style={styles.heroSub}>pts</Text>
         <View style={styles.heroStats}>
           <View style={styles.heroStatItem}>
-            <Text style={styles.heroStatVal}>12.400</Text>
+            <Text style={styles.heroStatVal}>{stats.total_earned.toLocaleString()}</Text>
             <Text style={styles.heroStatLabel}>Total diperoleh</Text>
           </View>
           <View style={styles.heroDivider} />
           <View style={styles.heroStatItem}>
-            <Text style={styles.heroStatVal}>10.550</Text>
+            <Text style={styles.heroStatVal}>{stats.total_spent.toLocaleString()}</Text>
             <Text style={styles.heroStatLabel}>Sudah ditukar</Text>
           </View>
           <View style={styles.heroDivider} />
           <View style={styles.heroStatItem}>
-            <Text style={styles.heroStatVal}>8</Text>
+            <Text style={styles.heroStatVal}>{stats.claimed_count}</Text>
             <Text style={styles.heroStatLabel}>Reward diklaim</Text>
           </View>
         </View>
       </LinearGradient>
 
-      {/* Tabs */}
       <View style={styles.tabs}>
         {[
           { key: 'catalog', label: '🎁 Katalog' },
           { key: 'history', label: '📋 Riwayat' },
           { key: 'missions', label: '🎯 Misi' },
-        ].map(t => (
+        ].map((t) => (
           <TouchableOpacity
             key={t.key}
             style={[styles.tab, tab === t.key && styles.tabActive]}
@@ -183,103 +227,142 @@ export default function RewardScreen() {
         ))}
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-
-        {/* CATALOG */}
-        {tab === 'catalog' && (
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl refreshing={syncing} onRefresh={() => refreshAll()} colors={[Colors.primary]} />
+        }
+      >
+        {tab === 'catalog' ? (
           <>
             <View style={styles.rewardGrid}>
-              {rewardItems.map(item => (
-                <RewardCard key={item.id} item={item} userPoints={points} onRedeem={handleRedeem} />
+              {catalog.map((item) => (
+                <RewardCard
+                  key={item.id}
+                  item={item}
+                  userPoints={stats.available_points}
+                  onRedeem={handleRedeem}
+                />
               ))}
             </View>
             <View style={styles.tipBanner}>
-              <Text style={styles.tipText}>💡 Semakin banyak sampah yang dipilah, semakin banyak poin yang kamu dapatkan. Organik = 25 pts/kg, Plastik = 100 pts/kg, Elektronik = 375 pts/kg.</Text>
+              <Text style={styles.tipText}>
+                💡 Semakin sering scan sampah, poinmu makin cepat naik: Organik = 50 pts/kg, Kertas = 75 pts/kg, Plastik = 100 pts/kg, Elektronik/B3 = 350 pts/kg.
+              </Text>
             </View>
           </>
-        )}
+        ) : null}
 
-        {/* HISTORY */}
-        {tab === 'history' && (
+        {tab === 'history' ? (
           <>
-            <SectionHeader title="Riwayat Poin" />
-            {[
-              { emoji: '♻️', title: 'Setor Plastik 1,2 kg', pts: 120, date: 'Kemarin 09:30', type: 'earn' },
-              { emoji: '🌿', title: 'Setor Organik 0,8 kg', pts: 20, date: '2 hari lalu', type: 'earn' },
-              { emoji: '⚡', title: 'Diskon PLN ditukar', pts: 500, date: '3 hari lalu', type: 'spend' },
-              { emoji: '💻', title: 'Setor Elektronik 0,4 kg', pts: 150, date: '5 hari lalu', type: 'earn' },
-              { emoji: '🏆', title: 'Bonus tantangan RT', pts: 200, date: '1 minggu lalu', type: 'earn' },
-              { emoji: '🛍️', title: 'Voucher belanja ditukar', pts: 800, date: '2 minggu lalu', type: 'spend' },
-            ].map((h, i) => <HistoryItem key={i} {...h} />)}
-          </>
-        )}
+            {redemptions.length > 0 ? (
+              <>
+                <SectionHeader title="Voucher Diklaim" />
+                {redemptions.map((r) => (
+                  <View key={r.id} style={styles.voucherCard}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.histTitle}>{r.reward_title}</Text>
+                      <Text style={styles.histDate}>{r.date} · -{r.points_spent} pts</Text>
+                    </View>
+                    <View style={styles.voucherBadge}>
+                      <Text style={styles.voucherCode}>{r.voucher_code}</Text>
+                    </View>
+                  </View>
+                ))}
+              </>
+            ) : null}
 
-        {/* MISSIONS */}
-        {tab === 'missions' && (
+            <SectionHeader title="Mutasi Poin Real-time" />
+            {history.length === 0 ? (
+              <Text style={styles.emptyText}>Belum ada riwayat transaksi poin.</Text>
+            ) : (
+              history.map((h) => <HistoryItem key={h.id} {...h} />)
+            )}
+          </>
+        ) : null}
+
+        {tab === 'missions' ? (
           <>
             <SectionHeader title="Misi Harian" />
-            {[
-              { emoji: '📸', title: 'Scan 3 item sampah', pts: 30, done: 2, total: 3 },
-              { emoji: '🤝', title: 'Like 2 postingan komunitas', pts: 10, done: 2, total: 2 },
-              { emoji: '🌿', title: 'Setor sampah organik', pts: 25, done: 0, total: 1 },
-            ].map((m, i) => (
-              <View key={i} style={styles.missionCard}>
+            {dailyMissions.map((m) => (
+              <View key={m.id} style={styles.missionCard}>
                 <Text style={{ fontSize: 28 }}>{m.emoji}</Text>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.missionTitle}>{m.title}</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
                     <View style={styles.missionTrack}>
-                      <View style={[styles.missionFill, {
-                        width: `${(m.done / m.total) * 100}%`,
-                        backgroundColor: m.done >= m.total ? Colors.success : Colors.primary,
-                      }]} />
+                      <View
+                        style={[
+                          styles.missionFill,
+                          {
+                            width: `${Math.min((m.done / m.total) * 100, 100)}%`,
+                            backgroundColor: m.completed ? Colors.success : Colors.primary,
+                          },
+                        ]}
+                      />
                     </View>
                     <Text style={styles.missionProg}>{m.done}/{m.total}</Text>
                   </View>
                 </View>
-                <View style={[styles.missionPts, {
-                  backgroundColor: m.done >= m.total ? Colors.successSoft : Colors.primarySoft,
-                }]}>
-                  {m.done >= m.total
-                    ? <Text style={{ fontSize: 16 }}>✅</Text>
-                    : <Text style={[styles.missionPtsText, { color: Colors.primary }]}>+{m.pts}</Text>
-                  }
+                <View
+                  style={[
+                    styles.missionPts,
+                    { backgroundColor: m.completed ? Colors.successSoft : Colors.primarySoft },
+                  ]}
+                >
+                  {m.completed ? (
+                    <Text style={{ fontSize: 16 }}>✅</Text>
+                  ) : (
+                    <Text style={[styles.missionPtsText, { color: Colors.primary }]}>+{m.pts}</Text>
+                  )}
                 </View>
               </View>
             ))}
 
             <SectionHeader title="Misi Mingguan" />
-            {[
-              { emoji: '🏆', title: 'Setor total 3 kg sampah pilah', pts: 100, done: 1.8, total: 3 },
-              { emoji: '👥', title: 'Ajak 1 teman bergabung', pts: 200, done: 0, total: 1 },
-            ].map((m, i) => (
-              <View key={i} style={styles.missionCard}>
+            {weeklyMissions.map((m) => (
+              <View key={m.id} style={styles.missionCard}>
                 <Text style={{ fontSize: 28 }}>{m.emoji}</Text>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.missionTitle}>{m.title}</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
                     <View style={styles.missionTrack}>
-                      <View style={[styles.missionFill, {
-                        width: `${Math.min((m.done / m.total) * 100, 100)}%`,
-                        backgroundColor: Colors.amber,
-                      }]} />
+                      <View
+                        style={[
+                          styles.missionFill,
+                          {
+                            width: `${Math.min((m.done / m.total) * 100, 100)}%`,
+                            backgroundColor: m.completed ? Colors.success : Colors.amber,
+                          },
+                        ]}
+                      />
                     </View>
                     <Text style={styles.missionProg}>{m.done}/{m.total}</Text>
                   </View>
                 </View>
-                <View style={[styles.missionPts, { backgroundColor: Colors.amberSoft }]}>
-                  <Text style={[styles.missionPtsText, { color: Colors.amber }]}>+{m.pts}</Text>
+                <View
+                  style={[
+                    styles.missionPts,
+                    { backgroundColor: m.completed ? Colors.successSoft : Colors.amberSoft },
+                  ]}
+                >
+                  {m.completed ? (
+                    <Text style={{ fontSize: 16 }}>✅</Text>
+                  ) : (
+                    <Text style={[styles.missionPtsText, { color: Colors.amber }]}>+{m.pts}</Text>
+                  )}
                 </View>
               </View>
             ))}
           </>
-        )}
-
+        ) : null}
       </ScrollView>
 
       <ConfirmModal
         item={selectedItem}
         visible={modalVisible}
+        loading={redeeming}
         onConfirm={confirmRedeem}
         onCancel={cancelRedeem}
       />
@@ -290,24 +373,32 @@ export default function RewardScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   hero: { paddingTop: 52, paddingBottom: Spacing.xl, alignItems: 'center', paddingHorizontal: Spacing.lg },
-  heroLabel: { fontSize: Typography.fontSizeSM, color: 'rgba(255,255,255,0.7)', marginBottom: 4 },
-  heroPoints: { fontSize: 52, fontWeight: Typography.weightBlack, color: Colors.white, lineHeight: 56 },
-  heroSub: { fontSize: Typography.fontSizeLG, color: 'rgba(255,255,255,0.7)', marginBottom: Spacing.lg },
+  heroLabel: { fontSize: Typography.fontSizeSM, color: 'rgba(255,255,255,0.75)', marginBottom: 4 },
+  heroPoints: { fontSize: 50, fontWeight: Typography.weightBlack, color: Colors.white, lineHeight: 56 },
+  heroSub: { fontSize: Typography.fontSizeLG, color: 'rgba(255,255,255,0.75)', marginBottom: Spacing.lg },
   heroStats: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xl },
   heroStatItem: { alignItems: 'center' },
   heroStatVal: { fontSize: Typography.fontSizeLG, fontWeight: Typography.weightBold, color: Colors.white },
-  heroStatLabel: { fontSize: 10, color: 'rgba(255,255,255,0.6)', marginTop: 2 },
+  heroStatLabel: { fontSize: 10, color: 'rgba(255,255,255,0.7)', marginTop: 2 },
   heroDivider: { width: 1, height: 28, backgroundColor: 'rgba(255,255,255,0.2)' },
 
   tabs: {
-    flexDirection: 'row', paddingHorizontal: Spacing.lg,
-    paddingVertical: Spacing.sm, gap: Spacing.sm,
-    backgroundColor: Colors.background, borderBottomWidth: 0.5, borderBottomColor: Colors.border,
+    flexDirection: 'row',
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.sm,
+    gap: Spacing.sm,
+    backgroundColor: Colors.background,
+    borderBottomWidth: 0.5,
+    borderBottomColor: Colors.border,
   },
   tab: {
-    flex: 1, paddingVertical: 8, alignItems: 'center',
-    borderRadius: Radius.md, backgroundColor: Colors.surfaceAlt,
-    borderWidth: 0.5, borderColor: Colors.border,
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surfaceAlt,
+    borderWidth: 0.5,
+    borderColor: Colors.border,
   },
   tabActive: { backgroundColor: Colors.primarySoft, borderColor: Colors.primaryMid },
   tabText: { fontSize: Typography.fontSizeXS, color: Colors.textMuted, fontWeight: Typography.weightMedium },
@@ -318,18 +409,29 @@ const styles = StyleSheet.create({
   rewardGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   rewardCard: {
     width: (width - Spacing.lg * 2 - Spacing.sm) / 2,
-    backgroundColor: Colors.white, borderRadius: Radius.xl,
-    padding: Spacing.md, borderWidth: 0.5, borderColor: Colors.border,
-    ...Shadow.sm, position: 'relative', overflow: 'hidden',
+    backgroundColor: Colors.white,
+    borderRadius: Radius.xl,
+    padding: Spacing.md,
+    borderWidth: 0.5,
+    borderColor: Colors.border,
+    ...Shadow.sm,
+    position: 'relative',
+    overflow: 'hidden',
   },
-  rewardCardDisabled: { opacity: 0.75 },
+  rewardCardDisabled: { opacity: 0.78 },
   rewardIconBox: {
-    width: 48, height: 48, borderRadius: Radius.md,
-    alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.sm,
+    width: 48,
+    height: 48,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: Spacing.sm,
   },
   rewardTitle: {
-    fontSize: Typography.fontSizeSM, fontWeight: Typography.weightSemiBold,
-    color: Colors.textPrimary, marginBottom: 2,
+    fontSize: Typography.fontSizeSM,
+    fontWeight: Typography.weightSemiBold,
+    color: Colors.textPrimary,
+    marginBottom: 2,
   },
   rewardValue: { fontSize: Typography.fontSizeXS, color: Colors.textMuted, marginBottom: Spacing.sm },
   rewardBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
@@ -338,23 +440,56 @@ const styles = StyleSheet.create({
   stockBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: Radius.full },
   stockText: { fontSize: 9, fontWeight: Typography.weightSemiBold },
   lockedOverlay: {
-    position: 'absolute', bottom: 0, left: 0, right: 0,
-    backgroundColor: 'rgba(255,255,255,0.92)', paddingVertical: 5, alignItems: 'center',
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    paddingVertical: 5,
+    alignItems: 'center',
   },
   lockedText: { fontSize: 10, color: Colors.textMuted, fontWeight: Typography.weightMedium },
 
   tipBanner: {
-    marginTop: Spacing.md, backgroundColor: Colors.primarySoft,
-    borderRadius: Radius.lg, padding: Spacing.md,
-    borderWidth: 0.5, borderColor: Colors.primaryMid,
+    marginTop: Spacing.md,
+    backgroundColor: Colors.primarySoft,
+    borderRadius: Radius.lg,
+    padding: Spacing.md,
+    borderWidth: 0.5,
+    borderColor: Colors.primaryMid,
   },
   tipText: { fontSize: Typography.fontSizeSM, color: Colors.primary, lineHeight: 18 },
 
+  voucherCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.white,
+    borderRadius: Radius.lg,
+    padding: Spacing.md,
+    marginBottom: Spacing.sm,
+    borderWidth: 0.5,
+    borderColor: Colors.primaryMid,
+  },
+  voucherBadge: {
+    backgroundColor: Colors.primarySoft,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.sm,
+  },
+  voucherCode: { fontSize: 12, fontWeight: '800', color: Colors.primary },
+
+  emptyText: { fontSize: 13, color: Colors.textMuted, textAlign: 'center', paddingVertical: 20 },
+
   histItem: {
-    flexDirection: 'row', alignItems: 'center', gap: Spacing.md,
-    backgroundColor: Colors.white, borderRadius: Radius.lg,
-    padding: Spacing.md, marginBottom: Spacing.sm,
-    borderWidth: 0.5, borderColor: Colors.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    backgroundColor: Colors.white,
+    borderRadius: Radius.lg,
+    padding: Spacing.md,
+    marginBottom: Spacing.sm,
+    borderWidth: 0.5,
+    borderColor: Colors.border,
   },
   histIcon: { width: 36, height: 36, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
   histTitle: { fontSize: Typography.fontSizeSM, fontWeight: Typography.weightMedium, color: Colors.textPrimary },
@@ -362,19 +497,31 @@ const styles = StyleSheet.create({
   histPts: { fontSize: Typography.fontSizeMD, fontWeight: Typography.weightBold },
 
   missionCard: {
-    flexDirection: 'row', alignItems: 'center', gap: Spacing.md,
-    backgroundColor: Colors.white, borderRadius: Radius.lg,
-    padding: Spacing.md, marginBottom: Spacing.sm,
-    borderWidth: 0.5, borderColor: Colors.border, ...Shadow.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    backgroundColor: Colors.white,
+    borderRadius: Radius.lg,
+    padding: Spacing.md,
+    marginBottom: Spacing.sm,
+    borderWidth: 0.5,
+    borderColor: Colors.border,
+    ...Shadow.sm,
   },
   missionTitle: { fontSize: Typography.fontSizeSM, fontWeight: Typography.weightMedium, color: Colors.textPrimary },
   missionTrack: { flex: 1, height: 5, backgroundColor: Colors.border, borderRadius: 3, overflow: 'hidden' },
   missionFill: { height: '100%', borderRadius: 3 },
-  missionProg: { fontSize: Typography.fontSizeXS, color: Colors.textMuted, width: 28 },
+  missionProg: { fontSize: Typography.fontSizeXS, color: Colors.textMuted, width: 34 },
   missionPts: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.md, alignItems: 'center' },
   missionPtsText: { fontSize: Typography.fontSizeSM, fontWeight: Typography.weightBold },
 
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: Spacing.xl },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.xl,
+  },
   modalCard: { backgroundColor: Colors.white, borderRadius: Radius.xl, padding: Spacing.xl, width: '100%', ...Shadow.lg },
   modalTitle: { fontSize: Typography.fontSizeXL, fontWeight: Typography.weightBold, color: Colors.textPrimary, textAlign: 'center', marginBottom: Spacing.sm },
   modalSub: { fontSize: Typography.fontSizeSM, color: Colors.textSecondary, textAlign: 'center', lineHeight: 20, marginBottom: Spacing.lg },
@@ -383,8 +530,12 @@ const styles = StyleSheet.create({
   modalInfoVal: { fontSize: Typography.fontSizeSM, fontWeight: Typography.weightBold, color: Colors.primary },
   modalActions: { flexDirection: 'row', gap: Spacing.sm },
   modalCancel: {
-    flex: 1, paddingVertical: 12, borderRadius: Radius.lg,
-    borderWidth: 1, borderColor: Colors.border, alignItems: 'center',
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
   },
   modalCancelText: { fontSize: Typography.fontSizeSM, color: Colors.textSecondary, fontWeight: Typography.weightMedium },
   modalConfirm: { paddingVertical: 12, borderRadius: Radius.lg, alignItems: 'center' },

@@ -1,23 +1,26 @@
 import React from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, Animated,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
-import { Colors, Typography, Spacing, Radius, Shadow } from '../theme/colors';
+import { Colors, Radius, Shadow, Spacing, Typography } from '../theme/colors';
 
 // ─── STAT CARD ────────────────────────────────────────────────
 export const StatCard = ({ value, label, delta, deltaPositive = true }) => (
   <View style={styles.statCard}>
     <Text style={styles.statValue}>{value}</Text>
     <Text style={styles.statLabel}>{label}</Text>
-    {delta && (
+    {delta ? (
       <Text style={[styles.statDelta, { color: deltaPositive ? Colors.success : Colors.danger }]}>
         {deltaPositive ? '↑' : '↓'} {delta}
       </Text>
-    )}
+    ) : null}
   </View>
 );
 
-// ─── AI INSIGHT BANNER ────────────────────────────────────────
+// ─── INSIGHT BANNER ───────────────────────────────────────────
 export const AIInsightBanner = ({ title, message, icon = '✦', color = Colors.primary }) => (
   <View style={[styles.insightBanner, { borderColor: color + '40' }]}>
     <View style={[styles.insightIconBox, { backgroundColor: color + '18' }]}>
@@ -34,11 +37,11 @@ export const AIInsightBanner = ({ title, message, icon = '✦', color = Colors.p
 export const SectionHeader = ({ title, action, onAction }) => (
   <View style={styles.sectionHeader}>
     <Text style={styles.sectionTitle}>{title}</Text>
-    {action && (
+    {action ? (
       <TouchableOpacity onPress={onAction}>
         <Text style={styles.sectionAction}>{action}</Text>
       </TouchableOpacity>
-    )}
+    ) : null}
   </View>
 );
 
@@ -74,25 +77,47 @@ export const PickupCard = ({ item, onPress }) => (
     <View style={{ alignItems: 'flex-end' }}>
       <Text style={styles.pickupPoints}>+{item.points} pts</Text>
       <Text style={styles.pickupTime}>{item.time}</Text>
-      {item.weight && <Text style={styles.pickupWeight}>{item.weight}</Text>}
+      {item.weight ? <Text style={styles.pickupWeight}>{item.weight}</Text> : null}
     </View>
   </TouchableOpacity>
 );
 
 // ─── AVATAR ───────────────────────────────────────────────────
 export const Avatar = ({ initials, color = Colors.teal, size = 40 }) => (
-  <View style={[styles.avatar, {
-    width: size, height: size, borderRadius: size / 2, backgroundColor: color + '22',
-  }]}>
+  <View
+    style={[
+      styles.avatar,
+      {
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: color + '22',
+      },
+    ]}
+  >
     <Text style={[styles.avatarText, { color, fontSize: size * 0.35 }]}>{initials}</Text>
   </View>
 );
 
 // ─── LIVE BADGE ───────────────────────────────────────────────
-export const LiveBadge = ({ label = 'Live' }) => (
-  <View style={styles.liveBadge}>
-    <View style={styles.liveDot} />
-    <Text style={styles.liveText}>{label}</Text>
+export const LiveBadge = ({ label = 'Live', online = true }) => (
+  <View
+    style={[
+      styles.liveBadge,
+      online
+        ? { backgroundColor: Colors.successSoft, borderColor: Colors.primaryMid }
+        : { backgroundColor: Colors.amberSoft, borderColor: Colors.amberLight },
+    ]}
+  >
+    <View
+      style={[
+        styles.liveDot,
+        { backgroundColor: online ? Colors.success : Colors.amber },
+      ]}
+    />
+    <Text style={[styles.liveText, { color: online ? Colors.success : Colors.warning }]}>
+      {label}
+    </Text>
   </View>
 );
 
@@ -115,7 +140,6 @@ export const PointsBanner = ({ points, onHistory }) => (
 );
 
 const styles = StyleSheet.create({
-  // StatCard
   statCard: {
     flex: 1,
     backgroundColor: Colors.white,
@@ -141,7 +165,6 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
 
-  // AIInsightBanner
   insightBanner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -174,7 +197,6 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 
-  // SectionHeader
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -195,7 +217,6 @@ const styles = StyleSheet.create({
     fontWeight: Typography.weightMedium,
   },
 
-  // StatusPill
   pill: {
     alignSelf: 'flex-start',
     paddingHorizontal: 8,
@@ -208,7 +229,6 @@ const styles = StyleSheet.create({
     fontWeight: Typography.weightSemiBold,
   },
 
-  // PickupCard
   pickupCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -253,7 +273,6 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
   },
 
-  // Avatar
   avatar: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -262,31 +281,25 @@ const styles = StyleSheet.create({
     fontWeight: Typography.weightBold,
   },
 
-  // LiveBadge
   liveBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: Colors.dangerSoft,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: Radius.full,
     borderWidth: 0.5,
-    borderColor: Colors.coralLight,
   },
   liveDot: {
-    width: 5,
-    height: 5,
+    width: 6,
+    height: 6,
     borderRadius: 3,
-    backgroundColor: Colors.coral,
   },
   liveText: {
     fontSize: 10,
     fontWeight: Typography.weightSemiBold,
-    color: Colors.coral,
   },
 
-  // PointsBanner
   pointsBanner: {
     flexDirection: 'row',
     alignItems: 'center',
