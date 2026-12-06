@@ -42,3 +42,14 @@ example
 /ios
 /android
 .env
+
+# Python / FastAPI backend
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+backend/.env
+backend/*.db
+*.sqlite
+*.sqlite3
