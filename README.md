@@ -1,19 +1,5 @@
 # WasteWise 🌿
 
-Aplikasi manajemen & pelacakan sampah terpadu berbasis **Expo (React Native)**, **FastAPI (Python)**, dan **MySQL (XAMPP)** dengan sinkronisasi real-time.
-
-## Fitur Utama (1x Scan → Real-time ke Semua Fitur)
-
-- **Auth & Profil Warga:** Registrasi (dengan Kelurahan & RT) dan Login menggunakan JWT + password hashing aman di server FastAPI.
-- **Scan Real-time (`Scan`):** Scan QR/Barcode, foto sampah, pilih dari galeri, atau input manual. Satu kali simpan langsung memperbarui:
-  - **Beranda:** Total kg mingguan, CO₂ dihemat, XP, level, Green Points, dan riwayat scan terbaru.
-  - **Reward & Misi:** Saldo poin bertambah, riwayat mutasi tercatat, progress misi harian/mingguan naik otomatis, dan penukaran menghasilkan kode voucher (`WW-XXXXXX`).
-  - **Peta Persebaran:** Opsi melaporkan *hotspot* sampah langsung dari hasil scan maupun dari peta.
-  - **Komunitas:** Leaderboard warga dan kompetisi antar-RT terhitung otomatis dari database MySQL, dilengkapi forum posting, like, dan komentar.
-  - **Analitik:** Grafik pemilahan (`7 Hari`, `30 Hari`, `3 Bulan`, `1 Tahun`), komposisi kategori, dampak kumulatif, perbandingan rata-rata komunitas, dan skor SDGs.
-
----
-
 ## Cara Menjalankan Proyek
 
 ### 1. Nyalakan MySQL (XAMPP) & Backend FastAPI
