@@ -1,56 +1,44 @@
-# Welcome to your Expo app 👋
+# WasteWise 🌿
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Aplikasi manajemen & pelacakan sampah terpadu berbasis **Expo (React Native)**, **FastAPI (Python)**, dan **MySQL (XAMPP)** dengan sinkronisasi real-time.
 
-## Get started
+## Fitur Utama (1x Scan → Real-time ke Semua Fitur)
 
-1. Install dependencies
+- **Auth & Profil Warga:** Registrasi (dengan Kelurahan & RT) dan Login menggunakan JWT + password hashing aman di server FastAPI.
+- **Scan Real-time (`Scan`):** Scan QR/Barcode, foto sampah, pilih dari galeri, atau input manual. Satu kali simpan langsung memperbarui:
+  - **Beranda:** Total kg mingguan, CO₂ dihemat, XP, level, Green Points, dan riwayat scan terbaru.
+  - **Reward & Misi:** Saldo poin bertambah, riwayat mutasi tercatat, progress misi harian/mingguan naik otomatis, dan penukaran menghasilkan kode voucher (`WW-XXXXXX`).
+  - **Peta Persebaran:** Opsi melaporkan *hotspot* sampah langsung dari hasil scan maupun dari peta.
+  - **Komunitas:** Leaderboard warga dan kompetisi antar-RT terhitung otomatis dari database MySQL, dilengkapi forum posting, like, dan komentar.
+  - **Analitik:** Grafik pemilahan (`7 Hari`, `30 Hari`, `3 Bulan`, `1 Tahun`), komposisi kategori, dampak kumulatif, perbandingan rata-rata komunitas, dan skor SDGs.
 
-   ```bash
-   npm install
+---
+
+## Cara Menjalankan Proyek
+
+### 1. Nyalakan MySQL (XAMPP) & Backend FastAPI
+1. Buka **XAMPP Control Panel**, klik **Start** pada **Apache** dan **MySQL**.
+2. Jalankan backend FastAPI:
+   ```powershell
+   cd backend
+   pip install -r requirements.txt
+   uvicorn main:app --reload --host 0.0.0.0 --port 8000
    ```
+3. Database `wastewise_db` dan seluruh tabel + data awal otomatis dibuat saat FastAPI menyala.
+4. Pantau data melalui **phpMyAdmin** (`http://localhost/phpmyadmin`) atau **Swagger Docs** (`http://127.0.0.1:8000/docs`).
 
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+### 2. Jalankan Aplikasi Mobile / Web (Expo)
+```powershell
+npm install
+npx expo start
 ```
+- Tekan `w` untuk mode Web, `a` untuk Android Emulator, atau scan QR dengan Expo Go di HP.
+- Jika demo presentasi memakai kabel USB + `scrcpy`:
+  ```powershell
+  adb reverse tcp:8000 tcp:8000
+  ```
+  Lalu atur URL server di layar Login (`⚙️ Server API`) menjadi `http://127.0.0.1:8000` jika diperlukan.
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
-
-### Other setup steps
-
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+## Akun Demo Awal
+- **Email:** `budi@wastewise.id`
+- **Password:** `123456`

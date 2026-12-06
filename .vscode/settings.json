@@ -1,7 +1,10 @@
 {
   "editor.codeActionsOnSave": {
     "source.fixAll": "explicit",
-    "source.organizeImports": "explicit",
-    "source.sortMembers": "explicit"
-  }
+    "source.organizeImports": "explicit"
+  },
+  "eslint.useFlatConfig": true,
+  "python.analysis.extraPaths": [
+    "./backend"
+  ]
 }
