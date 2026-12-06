@@ -1,32 +1,34 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import {
-  initDatabase,
-  loginUser,
-  registerUser,
-  saveSession,
-  loadSession,
-  clearSession,
-} from '../database/db';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { apiFetch, getAuthToken, setAuthToken } from '../services/api';
 
+const ONBOARDING_KEY = '@wastewise_onboarding';
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [user, setUser]       = useState(null);
-  const [loading, setLoading] = useState(true); // cek session saat boot
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [hasSeenOnboarding, setHasSeenOnboarding] = useState(false);
 
-  // ── Init DB & restore session ──────────────────────────────────────────
   useEffect(() => {
     (async () => {
       try {
-        await initDatabase();
-        const savedUser = await loadSession();
-        if (savedUser) setUser(savedUser);
-        
-        // Load onboarding state
-        const onboardingFlag = await AsyncStorage.getItem('@wastewise_onboarding');
-        if (onboardingFlag === 'true') setHasSeenOnboarding(true);
+        const onboardingFlag = await AsyncStorage.getItem(ONBOARDING_KEY);
+        if (onboardingFlag === 'true') {
+          setHasSeenOnboarding(true);
+        }
+
+        const token = await getAuthToken();
+        if (token) {
+          try {
+            const me = await apiFetch('/api/auth/me');
+            setUser(me);
+          } catch (err) {
+            if (err.status === 401) {
+              await setAuthToken(null);
+            }
+          }
+        }
       } catch (e) {
         console.warn('[Auth] restore session error:', e);
       } finally {
@@ -35,44 +37,59 @@ export function AuthProvider({ children }) {
     })();
   }, []);
 
-  // ── Login ──────────────────────────────────────────────────────────────
   const login = async ({ email, password }) => {
-    const result = await loginUser({ email, password });
-    if (result.success) {
-      await saveSession(result.user);
-      setUser(result.user);
+    try {
+      const res = await apiFetch('/api/auth/login', {
+        method: 'POST',
+        skipAuth: true,
+        body: { email, password },
+      });
+      await setAuthToken(res.token);
+      setUser(res.user);
+      return { success: true, user: res.user };
+    } catch (err) {
+      return { success: false, error: err.message || 'Gagal masuk.' };
     }
-    return result;
   };
 
-  // ── Register ───────────────────────────────────────────────────────────
-  const register = async (payload) => {
-    const result = await registerUser(payload);
-    if (result.success) {
-      await saveSession(result.user);
-      setUser(result.user);
+  const register = async ({ name, email, password, phone = '', kelurahan = 'Kel. Medan Baru', rt = 'RT.05' }) => {
+    try {
+      const res = await apiFetch('/api/auth/register', {
+        method: 'POST',
+        skipAuth: true,
+        body: { name, email, password, phone, kelurahan, rt },
+      });
+      await setAuthToken(res.token);
+      setUser(res.user);
+      return { success: true, user: res.user };
+    } catch (err) {
+      return { success: false, error: err.message || 'Gagal mendaftar.' };
     }
-    return result;
   };
 
-  // ── Logout ─────────────────────────────────────────────────────────────
   const logout = async () => {
-    await clearSession();
+    await setAuthToken(null);
     setUser(null);
   };
 
-  // ── Refresh user (setelah update profil) ───────────────────────────────
-  const refreshUser = async () => {
-    if (!user) return;
-    const { getUserById } = await import('../database/db');
-    const fresh = await getUserById(user.id);
-    if (fresh) setUser(fresh);
-  };
+  const updateUser = useCallback((freshUser) => {
+    if (freshUser) setUser(freshUser);
+  }, []);
 
-  // ── Onboarding ─────────────────────────────────────────────────────────
+  const refreshUser = useCallback(async () => {
+    try {
+      const token = await getAuthToken();
+      if (!token) return;
+      const fresh = await apiFetch('/api/auth/me');
+      if (fresh) setUser(fresh);
+    } catch {
+      // Ignore transient refresh error
+    }
+  }, []);
+
   const completeOnboarding = async () => {
     try {
-      await AsyncStorage.setItem('@wastewise_onboarding', 'true');
+      await AsyncStorage.setItem(ONBOARDING_KEY, 'true');
       setHasSeenOnboarding(true);
     } catch (e) {
       console.warn('[Auth] save onboarding error:', e);
@@ -80,7 +97,19 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, hasSeenOnboarding, completeOnboarding, login, register, logout, refreshUser }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        hasSeenOnboarding,
+        completeOnboarding,
+        login,
+        register,
+        logout,
+        updateUser,
+        refreshUser,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
