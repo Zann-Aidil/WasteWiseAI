@@ -12,7 +12,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#F6F8F5",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -40,12 +40,18 @@
         }
       ],
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Izinkan WasteWise mengakses lokasi GPS Anda untuk menampilkan posisi di peta dan arah ke Bank Sampah."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
-          "backgroundColor": "#E8F5E9",
+          "backgroundColor": "#E7F3EA",
           "android": {
             "image": "./assets/images/splash-icon.png",
-            "imageWidth": 76
+            "imageWidth": 112
           }
         }
       ]
