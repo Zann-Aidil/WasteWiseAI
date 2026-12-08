@@ -3,7 +3,7 @@
 from collections.abc import Generator
 
 import pymysql
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 from config import (
@@ -64,3 +64,42 @@ def get_db() -> Generator[Session, None, None]:
         yield db
     finally:
         db.close()
+
+
+def ensure_schema_columns(target_engine=engine) -> None:
+    """Safely add newly introduced voucher columns to existing SQLite/SQL tables without data loss."""
+    inspector = inspect(target_engine)
+    table_names = set(inspector.get_table_names())
+
+    migrations: dict[str, list[tuple[str, str]]] = {
+        "katalog_voucher": [
+            ("kategori", "VARCHAR(40) DEFAULT 'Tagihan'"),
+            ("nama_mitra", "VARCHAR(100) DEFAULT 'Mitra WasteWise'"),
+            ("deskripsi", "TEXT NULL"),
+            ("min_transaksi", "VARCHAR(80) DEFAULT 'Tanpa minimum transaksi'"),
+            ("masa_berlaku_hari", "INTEGER DEFAULT 30"),
+            ("kuota_per_pengguna", "INTEGER DEFAULT 3"),
+            ("wajib_tujuan", "BOOLEAN DEFAULT 0"),
+            ("label_tujuan", "VARCHAR(80) DEFAULT ''"),
+            ("contoh_tujuan", "VARCHAR(100) DEFAULT ''"),
+            ("syarat_ketentuan_json", "TEXT NULL"),
+            ("cara_pakai_json", "TEXT NULL"),
+            ("unggulan", "BOOLEAN DEFAULT 0"),
+        ],
+        "penukaran_voucher": [
+            ("nomor_seri", "VARCHAR(40) DEFAULT ''"),
+            ("akun_tujuan", "VARCHAR(120) DEFAULT ''"),
+            ("catatan_penukaran", "VARCHAR(200) DEFAULT ''"),
+            ("berlaku_sampai", "DATETIME NULL"),
+            ("dipakai_pada", "DATETIME NULL"),
+        ],
+    }
+
+    with target_engine.begin() as conn:
+        for table_name, cols in migrations.items():
+            if table_name not in table_names:
+                continue
+            existing_cols = {c["name"] for c in inspector.get_columns(table_name)}
+            for col_name, col_ddl in cols:
+                if col_name not in existing_cols:
+                    conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}"))

@@ -5,8 +5,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
-from config import DATABASE_URL
-from database import Base, SessionLocal, ensure_mysql_database, engine
+from config import DATABASE_URL, MYSQL_DATABASE
+from database import Base, SessionLocal, engine, ensure_mysql_database, ensure_schema_columns
 from realtime import realtime_manager
 from routers import analytics, auth, community, dashboard, map_markers, rewards, scans
 from seed import seed_database
@@ -17,6 +17,7 @@ async def lifespan(app: FastAPI):
     """Ensure MySQL database exists, create tables, and seed initial data on startup."""
     ensure_mysql_database()
     Base.metadata.create_all(bind=engine)
+    ensure_schema_columns(engine)
     db = SessionLocal()
     try:
         seed_database(db)
@@ -52,7 +53,12 @@ app.include_router(analytics.router)
 @app.get("/api/health")
 def health_check():
     db_type = "mysql" if DATABASE_URL.startswith("mysql") else "sqlite"
-    return {"status": "ok", "service": "WasteWise API", "database": db_type}
+    return {
+        "status": "ok",
+        "service": "WasteWise API",
+        "database": db_type,
+        "database_name": MYSQL_DATABASE if db_type == "mysql" else "sqlite",
+    }
 
 
 @app.websocket("/ws")

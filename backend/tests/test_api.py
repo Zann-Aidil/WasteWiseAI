@@ -85,6 +85,8 @@ class WasteWiseBackendTestCase(unittest.TestCase):
                     "scan_method": "photo",
                     "report_hotspot": True,
                     "hotspot_name": "Hotspot Uji Jalan Baru",
+                    "latitude": 3.5688,
+                    "longitude": 98.6644,
                     "share_to_community": True,
                 },
             )
@@ -107,6 +109,25 @@ class WasteWiseBackendTestCase(unittest.TestCase):
         # Map markers & resolve
         map_data = self.client.get("/api/map/markers?filter_type=Hotspot", headers=headers).json()
         created_marker = next(m for m in map_data["markers"] if m["name"] == "Hotspot Uji Jalan Baru")
+        self.assertAlmostEqual(created_marker["latitude"], 3.5688, places=4)
+        self.assertAlmostEqual(created_marker["longitude"], 98.6644, places=4)
+
+        manual_marker = self.client.post(
+            "/api/map/markers",
+            headers=headers,
+            json={
+                "name": "Hotspot GPS Warga",
+                "marker_type": "hotspot",
+                "address": "Jl. Dr. Mansyur",
+                "description": "Dilaporkan via GPS",
+                "latitude": 3.5655,
+                "longitude": 98.6599,
+            },
+        )
+        self.assertEqual(manual_marker.status_code, 201)
+        self.assertAlmostEqual(manual_marker.json()["latitude"], 3.5655, places=4)
+        self.assertAlmostEqual(manual_marker.json()["longitude"], 98.6599, places=4)
+
         resolved = self.client.patch(f"/api/map/markers/{created_marker['id']}/resolve", headers=headers)
         self.assertEqual(resolved.status_code, 200)
         self.assertEqual(resolved.json()["status"], "resolved")
@@ -143,44 +164,92 @@ class WasteWiseBackendTestCase(unittest.TestCase):
         org_comp = next(c for c in analytics["composition"] if c["label"] == "Organik")
         self.assertEqual(org_comp["pct"], 100)
 
-        # Rewards & Redeem
+        # Rewards & Complex Voucher Redeem + Wallet Use Flow
         rewards_before = self.client.get("/api/rewards", headers=headers).json()
         self.assertGreaterEqual(len(rewards_before["history"]), 1)
+        self.assertGreaterEqual(len(rewards_before["catalog"]), 12)
+        self.assertIn("categories", rewards_before)
+
         tree_reward = next(
             r for r in rewards_before["catalog"]
-            if r["points"] <= rewards_before["stats"]["available_points"]
+            if r["points"] <= rewards_before["stats"]["available_points"] and not r["requires_target"]
         )
+        self.assertGreater(len(tree_reward["terms"]), 0)
+        self.assertGreater(len(tree_reward["how_to_use"]), 0)
+
         redeem = self.client.post(
             "/api/rewards/redeem",
             headers=headers,
-            json={"reward_id": int(tree_reward["id"])},
+            json={
+                "reward_id": int(tree_reward["id"]),
+                "quantity": 1,
+                "redemption_note": "Untuk penghijauan RT.05",
+            },
         )
         self.assertEqual(redeem.status_code, 201)
-        self.assertTrue(redeem.json()["voucher_code"].startswith("WW-"))
+        redeem_data = redeem.json()
+        self.assertTrue(redeem_data["voucher_code"].startswith("WW-"))
+        self.assertTrue(redeem_data["serial_number"].startswith("SN-"))
+        self.assertEqual(len(redeem_data["vouchers"]), 1)
         self.assertEqual(
-            redeem.json()["user"]["green_points"],
+            redeem_data["user"]["green_points"],
             rewards_before["stats"]["available_points"] - tree_reward["points"],
         )
 
-        # Scan history endpoint + multi-category composition
+        # Mark redeemed voucher as used in My Vouchers wallet
+        redeemed_id = redeem_data["vouchers"][0]["id"]
+        use_res = self.client.post(
+            f"/api/rewards/redemptions/{redeemed_id}/use",
+            headers=headers,
+            json={"note": "Diserahkan ke kader lingkungan"},
+        )
+        self.assertEqual(use_res.status_code, 200)
+        self.assertEqual(use_res.json()["voucher"]["status"], "used")
+
+        # Scan history endpoint + multi-category composition + target_account validation
         scan2 = self.client.post(
             "/api/scans",
             headers=headers,
             json={
                 "category_id": elektronik["id"],
                 "item_name": "Baterai Bekas",
-                "weight_kg": 1.0,
+                "weight_kg": 1.5,
                 "scan_method": "qr",
                 "scan_code": "WW-ELK-01",
             },
         )
         self.assertEqual(scan2.status_code, 201)
 
+        # Target-required voucher (PDAM / PLN) rejects missing target_account, succeeds when filled
+        rewards_after_scan = self.client.get("/api/rewards", headers=headers).json()
+        target_vcr = next(
+            r for r in rewards_after_scan["catalog"]
+            if r["requires_target"] and r["points"] <= rewards_after_scan["stats"]["available_points"]
+        )
+        missing_target = self.client.post(
+            "/api/rewards/redeem",
+            headers=headers,
+            json={"reward_id": int(target_vcr["id"]), "quantity": 1},
+        )
+        self.assertEqual(missing_target.status_code, 400)
+
+        valid_target = self.client.post(
+            "/api/rewards/redeem",
+            headers=headers,
+            json={
+                "reward_id": int(target_vcr["id"]),
+                "quantity": 1,
+                "target_account": "542100998877",
+            },
+        )
+        self.assertEqual(valid_target.status_code, 201)
+        self.assertEqual(valid_target.json()["target_account"], "542100998877")
+
         history = self.client.get("/api/scans", headers=headers).json()
         self.assertEqual(len(history), 2)
 
         analytics2 = self.client.get("/api/analytics?period=30%20Hari", headers=headers).json()
-        self.assertEqual(analytics2["total_kg"], 5.0)
+        self.assertEqual(analytics2["total_kg"], 5.5)
 
 
 if __name__ == "__main__":
