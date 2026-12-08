@@ -54,5 +54,34 @@ backend/*.db
 *.sqlite
 *.sqlite3
 
-# Microsoft Office temporary lock files
+# Microsoft Office & non-code documents (reports, slides, PRDs, drafts)
 ~$*
+*.doc
+*.docx
+*.ppt
+*.pptx
+*.pdf
+*.xls
+*.xlsx
+LAPORAN_*
+PRESENTASI_*
+PROMPT_*
+TEKS_*
+*PRD*
+*prd*.md
+docs/
+
+# AI agent configs & internal workspace notes
+.claude/
+.cursor/
+.windsurf/
+AGENTS.md
+CLAUDE.md
+DESIGN.md
+
+# OS & temporary files
+Thumbs.db
+desktop.ini
+*.log
+*.tmp
+*.bak
