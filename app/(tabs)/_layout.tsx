@@ -1,20 +1,31 @@
 import { Tabs } from 'expo-router';
-import { Platform, StyleSheet, Text, View } from 'react-native';
-import { Colors, Radius } from '../../src/theme/colors';
+import { StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppIcon } from '../../src/components/AppIcon';
+import { Colors, FontFamily, Radius } from '../../src/theme/colors';
 
 const TAB_CONFIG = [
-  { name: 'index', label: 'Beranda', icon: '🏠' },
-  { name: 'scan', label: 'Scan', icon: '📸' },
-  { name: 'map', label: 'Peta', icon: '🗺️' },
-  { name: 'community', label: 'Komunitas', icon: '👥' },
-  { name: 'reward', label: 'Reward', icon: '🎁' },
-  { name: 'analytics', label: 'Analitik', icon: '📊' },
+  { name: 'index', label: 'Beranda', icon: 'home' },
+  { name: 'scan', label: 'Scan', icon: 'scan' },
+  { name: 'map', label: 'Peta', icon: 'map' },
+  { name: 'community', label: 'Komunitas', icon: 'community' },
+  { name: 'reward', label: 'Reward', icon: 'reward' },
+  { name: 'analytics', label: 'Analitik', icon: 'analytics' },
 ];
 
 const TabIcon = ({ icon, label, focused }: { icon: string; label: string; focused: boolean }) => (
-  <View style={[tabStyles.iconWrap, focused && tabStyles.iconWrapActive]}>
-    <Text style={tabStyles.icon}>{icon}</Text>
-    <Text style={[tabStyles.label, focused && tabStyles.labelActive]}>{label}</Text>
+  <View
+    accessibilityLabel={label}
+    style={[tabStyles.iconWrap, focused && tabStyles.iconWrapActive]}
+  >
+    <AppIcon name={icon} size={18} color={focused ? Colors.primary : Colors.textMuted} />
+    <Text
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      style={[tabStyles.label, focused && tabStyles.labelActive]}
+    >
+      {label}
+    </Text>
   </View>
 );
 
@@ -22,36 +33,47 @@ const tabStyles = StyleSheet.create({
   iconWrap: {
     alignItems: 'center',
     justifyContent: 'center',
+    minHeight: 44,
+    minWidth: 44,
     paddingVertical: 4,
-    paddingHorizontal: 8,
+    paddingHorizontal: 3,
     borderRadius: Radius.md,
-    minWidth: 48,
   },
-  iconWrapActive: { backgroundColor: Colors.primarySoft },
-  icon: { fontSize: 20 },
-  label: { fontSize: 9, marginTop: 2, color: Colors.textMuted, fontWeight: '500' },
-  labelActive: { color: Colors.primary, fontWeight: '700' },
+  iconWrapActive: {
+    backgroundColor: Colors.primarySoft,
+  },
+  label: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 10,
+    marginTop: 3,
+    color: Colors.textMuted,
+    includeFontPadding: false,
+  },
+  labelActive: {
+    fontFamily: FontFamily.bold,
+    color: Colors.primary,
+  },
 });
 
 export default function TabLayout() {
+  const insets = useSafeAreaInsets();
+  const bottomPad = Math.max(8, insets.bottom);
+
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
+        lazy: true,
+        freezeOnBlur: true,
         tabBarShowLabel: false,
         tabBarStyle: {
-          backgroundColor: Colors.white,
-          borderTopWidth: 0.5,
+          backgroundColor: Colors.surface,
+          borderTopWidth: 1,
           borderTopColor: Colors.border,
-          height: Platform.OS === 'ios' ? 82 : 64,
-          paddingBottom: Platform.OS === 'ios' ? 20 : 6,
+          height: 56 + bottomPad,
+          paddingBottom: bottomPad,
           paddingTop: 6,
           paddingHorizontal: 4,
-          elevation: 8,
-          shadowColor: Colors.textPrimary,
-          shadowOffset: { width: 0, height: -2 },
-          shadowOpacity: 0.06,
-          shadowRadius: 12,
         },
       }}
     >
@@ -60,6 +82,8 @@ export default function TabLayout() {
           key={tab.name}
           name={tab.name}
           options={{
+            title: tab.label,
+            tabBarAccessibilityLabel: tab.label,
             tabBarIcon: ({ focused }) => (
               <TabIcon icon={tab.icon} label={tab.label} focused={focused} />
             ),

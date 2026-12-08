@@ -39,18 +39,7 @@ let cachedBaseUrl = null;
 let cachedToken = null;
 
 export async function getApiBaseUrl() {
-  if (cachedBaseUrl) return cachedBaseUrl;
-  try {
-    const saved = await AsyncStorage.getItem(API_URL_STORAGE_KEY);
-    if (saved && saved.trim()) {
-      cachedBaseUrl = saved.trim().replace(/\/+$/, '');
-      return cachedBaseUrl;
-    }
-  } catch {
-    // Fallback to inferred default
-  }
-  cachedBaseUrl = inferDefaultBaseUrl();
-  return cachedBaseUrl;
+  return inferDefaultBaseUrl();
 }
 
 export async function setApiBaseUrl(url) {
@@ -91,6 +80,7 @@ export async function setAuthToken(token) {
 export async function apiFetch(path, options = {}) {
   const baseUrl = await getApiBaseUrl();
   const token = options.skipAuth ? null : await getAuthToken();
+  const timeoutMs = options.timeoutMs ?? 6000;
 
   const headers = {
     'Content-Type': 'application/json',
@@ -100,19 +90,32 @@ export async function apiFetch(path, options = {}) {
     headers.Authorization = `Bearer ${token}`;
   }
 
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
   let response;
   try {
     response = await fetch(`${baseUrl}${path}`, {
       method: options.method || 'GET',
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: controller?.signal,
     });
-  } catch {
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      const timeoutErr = new Error(
+        `Waktu koneksi ke server (${baseUrl}) habis. Pastikan backend menyala dan satu Wi-Fi dengan HP.`
+      );
+      timeoutErr.isNetworkError = true;
+      throw timeoutErr;
+    }
     const err = new Error(
-      `Tidak dapat terhubung ke server FastAPI (${baseUrl}). Pastikan server backend & MySQL XAMPP sudah aktif.`
+      `Tidak dapat terhubung ke server (${baseUrl}). Pastikan backend sudah berjalan dan HP berada di jaringan Wi-Fi yang sama.`
     );
     err.isNetworkError = true;
     throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   let data = null;
@@ -135,7 +138,7 @@ export async function apiFetch(path, options = {}) {
 }
 
 export async function checkServerHealth() {
-  const data = await apiFetch('/api/health', { skipAuth: true });
+  const data = await apiFetch('/api/health', { skipAuth: true, timeoutMs: 3500 });
   return data;
 }
 
@@ -146,12 +149,23 @@ export async function openRealtimeSocket(onEvent, onStatusChange) {
   let closedByClient = false;
   let ws = null;
   let reconnectTimer = null;
+  let retryDelay = 4000;
+
+  const scheduleReconnect = () => {
+    if (closedByClient || reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connect();
+    }, retryDelay);
+    retryDelay = Math.min(30000, Math.round(retryDelay * 1.8));
+  };
 
   const connect = () => {
     if (closedByClient) return;
     try {
       ws = new WebSocket(wsUrl);
       ws.onopen = () => {
+        retryDelay = 4000;
         onStatusChange?.(true);
       };
       ws.onmessage = (event) => {
@@ -164,18 +178,14 @@ export async function openRealtimeSocket(onEvent, onStatusChange) {
       };
       ws.onclose = () => {
         onStatusChange?.(false);
-        if (!closedByClient) {
-          reconnectTimer = setTimeout(connect, 4000);
-        }
+        scheduleReconnect();
       };
       ws.onerror = () => {
         onStatusChange?.(false);
       };
     } catch {
       onStatusChange?.(false);
-      if (!closedByClient) {
-        reconnectTimer = setTimeout(connect, 5000);
-      }
+      scheduleReconnect();
     }
   };
 

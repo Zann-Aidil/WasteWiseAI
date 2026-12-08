@@ -21,7 +21,7 @@ export function AuthProvider({ children }) {
         const token = await getAuthToken();
         if (token) {
           try {
-            const me = await apiFetch('/api/auth/me');
+            const me = await apiFetch('/api/auth/me', { timeoutMs: 4000 });
             setUser(me);
           } catch (err) {
             if (err.status === 401) {
