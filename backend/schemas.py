@@ -52,8 +52,8 @@ class ScanCreateRequest(BaseModel):
     notes: str = ""
     report_hotspot: bool = False
     hotspot_name: Optional[str] = None
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
+    latitude: Optional[float] = Field(None, ge=-90, le=90)
+    longitude: Optional[float] = Field(None, ge=-180, le=180)
     share_to_community: bool = False
 
 
@@ -65,8 +65,8 @@ class MapMarkerCreateRequest(BaseModel):
     urgent: bool = False
     x: Optional[float] = None
     y: Optional[float] = None
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
+    latitude: Optional[float] = Field(None, ge=-90, le=90)
+    longitude: Optional[float] = Field(None, ge=-180, le=180)
 
 
 class PostCreateRequest(BaseModel):
@@ -80,6 +80,13 @@ class CommentCreateRequest(BaseModel):
 
 class RedeemRequest(BaseModel):
     reward_id: int
+    quantity: int = Field(1, ge=1, le=5)
+    target_account: str = Field("", max_length=120)
+    redemption_note: str = Field("", max_length=200)
+
+
+class UseVoucherRequest(BaseModel):
+    note: str = Field("", max_length=200)
 
 
 class ScanCreatedSummary(BaseModel):

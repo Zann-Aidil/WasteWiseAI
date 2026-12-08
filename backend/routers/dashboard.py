@@ -107,11 +107,11 @@ def get_dashboard(
             "total_scans": len(user_scans),
         },
         "insight": {
-            "title": "Ringkasan Pintar Hari Ini",
+            "title": "Ringkasan Wilayah Minggu Ini",
             "message": (
                 f"{current_user.kelurahan or 'Komunitas'} telah mengumpulkan {round(community_week_kg, 1)} kg "
                 f"({progress_pct}% dari target mingguan {int(target_kg)} kg). "
-                "Lakukan 1 scan lagi untuk langsung menaikkan peringkat RT dan progres misimu!"
+                "Catat setoran baru untuk langsung memperbarui poin dan peringkat RT."
             ),
         },
         "pickups": pickups,

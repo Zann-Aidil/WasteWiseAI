@@ -1,12 +1,11 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
-  Dimensions,
   Image,
+  KeyboardAvoidingView,
   Platform,
   ScrollView,
   StatusBar,
@@ -16,12 +15,19 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppIcon } from '../components/AppIcon';
+import { DataStateView } from '../components/UIComponents';
+import { VisualMark } from '../components/VisualMark';
 import { useWasteWise } from '../context/WasteWiseContext';
-import { Colors, Radius, Shadow } from '../theme/colors';
+import { Colors, FontFamily, Radius, Shadow } from '../theme/colors';
 import { showNotice } from '../utils/feedback';
+import { requestCurrentCoords } from '../utils/location';
+import { useReducedMotion } from '../utils/motion';
 
-const { width } = Dimensions.get('window');
+const webPointer = Platform.OS === 'web' ? { cursor: 'pointer' } : null;
 
 const ITEM_PRESETS = {
   organik: ['Sisa Makanan', 'Sayuran & Buah', 'Daun Kering'],
@@ -34,8 +40,11 @@ const WEIGHT_PRESETS = [0.2, 0.5, 1.0, 2.0];
 
 export default function ScanScreen() {
   const router = useRouter();
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const [permission, requestPermission] = useCameraPermissions();
-  const { categories, lookupScanCode, submitScan } = useWasteWise();
+  const { categories, submitScan, refreshAll } = useWasteWise();
 
   const cameraRef = useRef(null);
   const [scanLineAnim] = useState(() => new Animated.Value(0));
@@ -43,11 +52,8 @@ export default function ScanScreen() {
   const [phase, setPhase] = useState('scanning'); // 'scanning' | 'confirm' | 'result'
   const [isCameraReady, setIsCameraReady] = useState(false);
   const [isFlashOn, setIsFlashOn] = useState(false);
-  const [barcodeLocked, setBarcodeLocked] = useState(false);
+  const [capturing, setCapturing] = useState(false);
 
-  // Draft scan form state
-  const [scanMethod, setScanMethod] = useState('photo'); // 'qr' | 'barcode' | 'photo' | 'manual'
-  const [scanCode, setScanCode] = useState('');
   const [previewUri, setPreviewUri] = useState(null);
   const [lookupNote, setLookupNote] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
@@ -55,14 +61,16 @@ export default function ScanScreen() {
   const [weightInput, setWeightInput] = useState('0.5');
   const [reportHotspot, setReportHotspot] = useState(false);
   const [hotspotName, setHotspotName] = useState('');
+  const [hotspotCoords, setHotspotCoords] = useState(null);
+  const [gpsStatusText, setGpsStatusText] = useState('');
   const [shareToCommunity, setShareToCommunity] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
   const [savedSummary, setSavedSummary] = useState(null);
 
-  // Laser animation while scanning
   useEffect(() => {
-    if (phase === 'scanning') {
+    if (phase === 'scanning' && !reducedMotion) {
       const loop = Animated.loop(
         Animated.sequence([
           Animated.timing(scanLineAnim, { toValue: 1, duration: 2200, useNativeDriver: true }),
@@ -73,13 +81,22 @@ export default function ScanScreen() {
       return () => loop.stop();
     }
     return undefined;
-  }, [phase, scanLineAnim]);
+  }, [phase, scanLineAnim, reducedMotion]);
 
   const activeCategory = categories.find((c) => c.id === selectedCategoryId) || categories[0] || null;
   const parsedWeight = Math.max(0, parseFloat(weightInput.replace(',', '.')) || 0);
-  const estPoints = activeCategory && parsedWeight > 0 ? Math.max(5, Math.round(parsedWeight * activeCategory.points_per_kg)) : 0;
-  const estXp = activeCategory && parsedWeight > 0 ? Math.max(10, Math.round(parsedWeight * activeCategory.xp_per_kg)) : 0;
-  const estCo2 = activeCategory && parsedWeight > 0 ? (parsedWeight * activeCategory.co2_per_kg).toFixed(2) : '0.00';
+  const estPoints =
+    activeCategory && parsedWeight > 0
+      ? Math.max(5, Math.round(parsedWeight * activeCategory.points_per_kg))
+      : 0;
+  const estXp =
+    activeCategory && parsedWeight > 0
+      ? Math.max(10, Math.round(parsedWeight * activeCategory.xp_per_kg))
+      : 0;
+  const estCo2 =
+    activeCategory && parsedWeight > 0
+      ? (parsedWeight * activeCategory.co2_per_kg).toFixed(2)
+      : '0.00';
 
   const selectCategory = (cat) => {
     setSelectedCategoryId(cat.id);
@@ -89,99 +106,75 @@ export default function ScanScreen() {
 
   const resetToScan = () => {
     setPhase('scanning');
-    setBarcodeLocked(false);
     setPreviewUri(null);
-    setScanCode('');
     setLookupNote('');
+    setFormError('');
     setReportHotspot(false);
     setHotspotName('');
     setShareToCommunity(false);
     setSavedSummary(null);
   };
 
-  // Real Barcode / QR detection
-  const handleBarcodeScanned = async ({ type, data }) => {
-    if (barcodeLocked || phase !== 'scanning') return;
-    setBarcodeLocked(true);
-    setIsFlashOn(false);
-    setScanMethod(type === 'qr' ? 'qr' : 'barcode');
-    setScanCode(data || '');
-    setPreviewUri(null);
-
-    try {
-      const suggestion = await lookupScanCode(data || '');
-      if (suggestion?.category) {
-        setSelectedCategoryId(suggestion.category.id);
-      }
-      if (suggestion?.item_name) setItemName(suggestion.item_name);
-    } catch {
-      setLookupNote(`Kode terbaca (${type}): ${data}`);
-    }
-    setPhase('confirm');
-  };
-
-  // Capture photo with CameraView
   const handleCapturePhoto = async () => {
+    if (capturing) return;
     if (!cameraRef.current || !isCameraReady) {
-      showNotice('Kamera Belum Siap', 'Tunggu sebentar atau gunakan tombol Input Manual / Galeri.');
+      showNotice('Kamera Belum Siap', 'Tunggu sebentar hingga pratinjau kamera aktif.');
       return;
     }
+    setCapturing(true);
     try {
       const photo = await cameraRef.current.takePictureAsync({ quality: 0.7 });
-      if (photo?.uri) {
-        setPreviewUri(photo.uri);
-      }
+      if (photo?.uri) setPreviewUri(photo.uri);
       setIsFlashOn(false);
-      setScanMethod('photo');
-      setScanCode('');
-      setLookupNote('Foto sampah berhasil diambil. Silakan konfirmasi kategori & berat.');
+      setFormError('');
+      setLookupNote('Foto sampah berhasil diambil. Pilih kategori dan berat untuk melanjutkan.');
       setPhase('confirm');
     } catch {
-      showNotice('Gagal Mengambil Foto', 'Coba lagi atau pilih gambar dari Galeri.');
+      showNotice('Gagal Mengambil Foto', 'Pastikan kamera aktif lalu coba tekan Ambil Foto lagi.');
+    } finally {
+      setCapturing(false);
     }
   };
 
-  // Pick from gallery
-  const openGallery = async () => {
-    try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: false,
-        quality: 0.8,
-      });
-      if (!result.canceled && result.assets?.length) {
-        setPreviewUri(result.assets[0].uri);
-        setIsFlashOn(false);
-        setScanMethod('photo');
-        setScanCode('');
-        setLookupNote('Gambar dari galeri siap dicatat ke database WasteWise.');
-        setPhase('confirm');
-      }
-    } catch {
-      showNotice('Galeri Tidak Tersedia', 'Silakan gunakan mode Input Manual.');
+  const handleToggleFlash = () => {
+    if (Platform.OS === 'web') {
+      showNotice('Flash Kamera', 'Lampu flash hanya tersedia di perangkat ponsel.');
+      return;
+    }
+    setIsFlashOn((f) => !f);
+  };
+
+  const captureHotspotGps = async () => {
+    setGpsStatusText('Membaca posisi GPS HP...');
+    const res = await requestCurrentCoords({ includeAddress: true });
+    if (res.coords) {
+      setHotspotCoords(res.coords);
+      const areaNote = res.addressText ? ` (${res.addressText})` : '';
+      setGpsStatusText(`GPS aktif: ${res.coords.latitude}, ${res.coords.longitude}${areaNote}`);
+    } else {
+      setGpsStatusText(res.error || 'GPS belum terbaca. Laporan tetap tersimpan tanpa koordinat GPS.');
     }
   };
 
-  const openManualInput = () => {
-    setIsFlashOn(false);
-    setPreviewUri(null);
-    setScanMethod('manual');
-    setScanCode('');
-    setLookupNote('Mode pencatatan cepat langsung ke database MySQL.');
-    setPhase('confirm');
+  const handleToggleHotspot = (enabled) => {
+    setReportHotspot(enabled);
+    if (enabled && !hotspotCoords) {
+      captureHotspotGps();
+    }
   };
 
   const handleSaveToDatabase = async () => {
+    setFormError('');
     if (!activeCategory) {
-      showNotice('Kategori Belum Siap', 'Pastikan server FastAPI sudah terhubung agar daftar kategori termuat.');
+      setFormError('Daftar kategori belum tersedia. Periksa koneksi server lalu coba muat ulang.');
       return;
     }
     if (!itemName.trim()) {
-      showNotice('Nama Item Wajib Diisi', 'Masukkan nama atau jenis barang sampah.');
+      setFormError('Nama barang sampah wajib diisi.');
       return;
     }
     if (parsedWeight <= 0) {
-      showNotice('Berat Tidak Valid', 'Masukkan berat sampah lebih dari 0 kg.');
+      setFormError('Masukkan berat sampah lebih dari 0 kg.');
       return;
     }
 
@@ -191,22 +184,26 @@ export default function ScanScreen() {
         category_id: activeCategory.id,
         item_name: itemName.trim(),
         weight_kg: parsedWeight,
-        scan_method: scanMethod,
-        scan_code: scanCode,
+        scan_method: 'photo',
+        scan_code: '',
         report_hotspot: reportHotspot,
         hotspot_name: hotspotName.trim() || undefined,
+        latitude: reportHotspot && hotspotCoords ? hotspotCoords.latitude : undefined,
+        longitude: reportHotspot && hotspotCoords ? hotspotCoords.longitude : undefined,
         share_to_community: shareToCommunity,
       });
       setSavedSummary(summary);
       setPhase('result');
     } catch (err) {
-      showNotice('Gagal Menyimpan Scan', err.message || 'Periksa koneksi ke server FastAPI.');
+      setFormError(err.message || 'Gagal menyimpan catatan ke server.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const holeSize = width * 0.68;
+  const holeSize = Math.min(280, width * 0.68);
+  const catCols = width < 340 ? 1 : 2;
+  const catCardWidth = catCols === 1 ? '100%' : '48.5%';
 
   // ── PHASE 1: SCANNING ───────────────────────────────────────────────────────
   if (phase === 'scanning') {
@@ -214,6 +211,7 @@ export default function ScanScreen() {
       return (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={Colors.primary} />
+          <Text style={styles.permSub}>Memeriksa izin kamera perangkat...</Text>
         </View>
       );
     }
@@ -221,22 +219,22 @@ export default function ScanScreen() {
     if (!permission.granted) {
       return (
         <View style={styles.center}>
-          <Text style={{ fontSize: 48, marginBottom: 16 }}>📷</Text>
-          <Text style={styles.permTitle}>Izin Kamera Diperlukan untuk Scan QR & Foto</Text>
-          <Text style={styles.permSub}>
-            Kamu tetap bisa mencatat sampah lewat Galeri atau Input Manual tanpa izin kamera.
+          <View style={styles.permIconBox}>
+            <AppIcon name="camera" size={28} color={Colors.primary} />
+          </View>
+          <Text accessibilityRole="header" style={styles.permTitle}>
+            Akses Kamera Diperlukan untuk Foto Sampah
           </Text>
-          <TouchableOpacity style={styles.allowBtn} onPress={requestPermission}>
+          <Text style={styles.permSub}>
+            Izinkan akses kamera agar kamu bisa mengambil foto sampah sebelum mengisi detail setoran.
+          </Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            style={[styles.allowBtn, webPointer]}
+            onPress={requestPermission}
+          >
             <Text style={styles.allowBtnText}>Izinkan Akses Kamera</Text>
           </TouchableOpacity>
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
-            <TouchableOpacity style={styles.altBtn} onPress={openGallery}>
-              <Text style={styles.altBtnText}>🖼️ Galeri</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.altBtn} onPress={openManualInput}>
-              <Text style={styles.altBtnText}>✏️ Input Manual</Text>
-            </TouchableOpacity>
-          </View>
         </View>
       );
     }
@@ -250,17 +248,13 @@ export default function ScanScreen() {
           facing="back"
           enableTorch={Platform.OS !== 'web' && isFlashOn}
           onCameraReady={() => setIsCameraReady(true)}
-          onBarcodeScanned={barcodeLocked ? undefined : handleBarcodeScanned}
-          barcodeScannerSettings={{ barcodeTypes: ['qr', 'ean13', 'ean8', 'code128'] }}
         />
 
         <View style={StyleSheet.absoluteFill}>
-          <View style={styles.maskOverlay}>
-            <View style={styles.header}>
-              <Text style={styles.headerTitle}>WasteWise Scan</Text>
-            </View>
+          <View style={[styles.maskOverlay, { paddingTop: Math.max(24, insets.top + 12) }]}>
+            <Text accessibilityRole="header" style={styles.headerTitle}>Scan Sampah</Text>
             <Text style={styles.instruction}>
-              Arahkan ke QR/Barcode untuk deteksi otomatis, atau ketuk tombol Foto di bawah
+              Arahkan kamera ke sampah yang akan disetor, nyalakan flash bila perlu, lalu tekan Ambil Foto.
             </Text>
           </View>
 
@@ -290,38 +284,36 @@ export default function ScanScreen() {
             <View style={styles.maskOverlay} />
           </View>
 
-          <View style={[styles.maskOverlay, styles.bottomMask]}>
+          <View style={[styles.maskOverlay, styles.bottomMask, { paddingBottom: Math.max(84, insets.bottom + 72) }]}>
             <View style={styles.actionRow}>
-              <TouchableOpacity style={styles.actionBtn} onPress={openGallery} activeOpacity={0.7}>
-                <View style={styles.actionIconBg}>
-                  <Text style={{ fontSize: 22 }}>🖼️</Text>
-                </View>
-                <Text style={styles.actionText}>Galeri</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.actionBtn} onPress={handleCapturePhoto} activeOpacity={0.8}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Ambil foto sampah"
+                style={[styles.actionBtn, capturing && { opacity: 0.7 }, webPointer]}
+                onPress={handleCapturePhoto}
+                activeOpacity={0.85}
+                disabled={capturing}
+              >
                 <View style={styles.captureBtn}>
-                  <View style={styles.captureInner} />
+                  <View style={styles.captureInner}>
+                    {capturing ? <ActivityIndicator size="small" color={Colors.white} /> : null}
+                  </View>
                 </View>
-                <Text style={styles.actionText}>Foto</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.actionBtn} onPress={openManualInput} activeOpacity={0.7}>
-                <View style={styles.actionIconBg}>
-                  <Text style={{ fontSize: 22 }}>✏️</Text>
-                </View>
-                <Text style={styles.actionText}>Manual</Text>
+                <Text style={styles.actionText}>Ambil Foto</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.actionBtn}
-                onPress={() => setIsFlashOn((f) => !f)}
-                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={isFlashOn ? 'Matikan flash' : 'Nyalakan flash'}
+                accessibilityState={{ selected: isFlashOn }}
+                style={[styles.actionBtn, webPointer]}
+                onPress={handleToggleFlash}
+                activeOpacity={0.75}
               >
-                <View style={[styles.actionIconBg, isFlashOn && { backgroundColor: '#fff' }]}>
-                  <Text style={{ fontSize: 22 }}>{isFlashOn ? '⚡' : '💡'}</Text>
+                <View style={[styles.actionIconBg, isFlashOn && { backgroundColor: Colors.white }]}>
+                  <AppIcon name="flash" size={20} color={isFlashOn ? Colors.primaryDark : Colors.white} />
                 </View>
-                <Text style={styles.actionText}>Flash</Text>
+                <Text style={styles.actionText}>{isFlashOn ? 'Matikan Flash' : 'Nyalakan Flash'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -330,247 +322,358 @@ export default function ScanScreen() {
     );
   }
 
-  // ── PHASE 2: CONFIRM & SUBMIT TO MYSQL ──────────────────────────────────────
+  // ── PHASE 2: CONFIRM & SUBMIT ───────────────────────────────────────────────
   if (phase === 'confirm') {
     const presets = activeCategory ? ITEM_PRESETS[activeCategory.slug] || [] : [];
     return (
       <View style={styles.resultContainer}>
-        <StatusBar barStyle="dark-content" backgroundColor="#fff" />
-        <View style={styles.resultHeader}>
-          <TouchableOpacity style={styles.backBtn} onPress={resetToScan}>
-            <Text style={styles.backBtnText}>←</Text>
+        <StatusBar barStyle="dark-content" backgroundColor={Colors.surface} />
+        <View style={[styles.resultHeader, { paddingTop: Math.max(16, insets.top + 8) }]}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Kembali ke kamera"
+            style={[styles.backBtn, { flexDirection: 'row', alignItems: 'center', gap: 6 }, webPointer]}
+            onPress={resetToScan}
+          >
+            <AppIcon name="arrow-left" size={15} color={Colors.primary} />
+            <Text style={styles.backBtnText}>Kembali</Text>
           </TouchableOpacity>
-          <Text style={styles.resultHeaderTitle}>Konfirmasi & Catat Sampah</Text>
-          <View style={{ width: 40 }} />
+          <Text accessibilityRole="header" style={styles.resultHeaderTitle}>Hasil Scan</Text>
+          <View style={{ width: 72 }} />
         </View>
 
-        <ScrollView contentContainerStyle={styles.resultScroll} showsVerticalScrollIndicator={false}>
-          {previewUri ? (
-            <Image source={{ uri: previewUri }} style={styles.previewImg} resizeMode="cover" />
-          ) : null}
-
-          {lookupNote ? (
-            <View style={styles.noteBanner}>
-              <Text style={styles.noteText}>✦ {lookupNote}</Text>
-            </View>
-          ) : null}
-
-          <Text style={styles.formLabel}>1. Pilih Kategori Sampah</Text>
-          <View style={styles.catGrid}>
-            {categories.map((cat) => {
-              const selected = activeCategory?.id === cat.id;
-              return (
-                <TouchableOpacity
-                  key={cat.id}
-                  style={[
-                    styles.catCard,
-                    selected && { borderColor: cat.color, backgroundColor: cat.color_soft },
-                  ]}
-                  onPress={() => selectCategory(cat)}
-                >
-                  <Text style={{ fontSize: 24 }}>{cat.emoji}</Text>
-                  <Text style={[styles.catTitle, selected && { color: cat.color }]}>
-                    {cat.short_label}
-                  </Text>
-                  <Text style={styles.catPts}>{cat.points_per_kg} pts/kg</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <Text style={styles.formLabel}>2. Nama / Jenis Barang</Text>
-          <TextInput
-            style={styles.textInput}
-            value={itemName}
-            onChangeText={setItemName}
-            placeholder="Contoh: Botol PET, Sisa Sayuran, Kardus"
-          />
-          <View style={styles.presetRow}>
-            {presets.map((p) => (
-              <TouchableOpacity
-                key={p}
-                style={[styles.presetChip, itemName === p && styles.presetChipActive]}
-                onPress={() => setItemName(p)}
-              >
-                <Text style={[styles.presetText, itemName === p && styles.presetTextActive]}>{p}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          <Text style={styles.formLabel}>3. Estimasi Berat (kg)</Text>
-          <View style={styles.weightRow}>
-            {WEIGHT_PRESETS.map((w) => (
-              <TouchableOpacity
-                key={w}
-                style={[styles.weightChip, Number(weightInput) === w && styles.weightChipActive]}
-                onPress={() => setWeightInput(String(w))}
-              >
-                <Text style={[styles.weightText, Number(weightInput) === w && styles.weightTextActive]}>
-                  {w} kg
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          <TextInput
-            style={styles.textInput}
-            value={weightInput}
-            onChangeText={setWeightInput}
-            keyboardType="decimal-pad"
-            placeholder="Masukkan berat dalam kg (mis. 0.5)"
-          />
-
-          <View style={styles.toggleBox}>
-            <View style={styles.toggleRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.toggleTitle}>📍 Lapor sebagai Hotspot Peta</Text>
-                <Text style={styles.toggleSub}>Otomatis tambahkan titik ke tab Peta Persebaran</Text>
-              </View>
-              <Switch
-                value={reportHotspot}
-                onValueChange={setReportHotspot}
-                trackColor={{ true: Colors.primaryMid }}
-                thumbColor={reportHotspot ? Colors.primary : '#f4f3f4'}
-              />
-            </View>
-            {reportHotspot ? (
-              <TextInput
-                style={[styles.textInput, { marginTop: 10, marginBottom: 0 }]}
-                value={hotspotName}
-                onChangeText={setHotspotName}
-                placeholder="Nama lokasi hotspot (mis. Sudut Gang RT.05)"
-              />
-            ) : null}
-
-            <View style={[styles.toggleRow, { marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: Colors.borderLight }]}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.toggleTitle}>📣 Bagikan ke Forum Komunitas</Text>
-                <Text style={styles.toggleSub}>Otomatis buat postingan aksi ke tab Komunitas</Text>
-              </View>
-              <Switch
-                value={shareToCommunity}
-                onValueChange={setShareToCommunity}
-                trackColor={{ true: Colors.primaryMid }}
-                thumbColor={shareToCommunity ? Colors.primary : '#f4f3f4'}
-              />
-            </View>
-          </View>
-
-          {activeCategory ? (
-            <View style={styles.guideCard}>
-              <Text style={styles.guideTitle}>Panduan Pengelolaan {activeCategory.short_label}</Text>
-              <View style={styles.stepsRow}>
-                {activeCategory.steps.map((step, idx) => (
-                  <View key={idx} style={styles.stepItem}>
-                    <Text style={{ fontSize: 22 }}>{step.icon}</Text>
-                    <Text style={styles.stepLabel}>{step.label}</Text>
-                  </View>
-                ))}
-              </View>
-              <Text style={styles.guideDesc}>{activeCategory.step_desc}</Text>
-            </View>
-          ) : null}
-
-          <View style={styles.rewardPreview}>
-            <Text style={styles.rewardPreviewLabel}>Estimasi Perolehan Real-time</Text>
-            <Text style={styles.rewardPreviewVal}>
-              +{estPoints} Green Points · +{estXp} XP · {estCo2} kg CO₂
-            </Text>
-          </View>
-
-          <TouchableOpacity
-            style={[styles.primaryBtn, submitting && { opacity: 0.7 }]}
-            onPress={handleSaveToDatabase}
-            disabled={submitting}
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+          <ScrollView
+            contentContainerStyle={[styles.resultScroll, { paddingBottom: Math.max(110, insets.bottom + 96) }]}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
           >
-            {submitting ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Text style={styles.primaryBtnText}>Simpan ke Database</Text>
-            )}
-          </TouchableOpacity>
-        </ScrollView>
+            <View style={styles.contentMax}>
+              {previewUri ? (
+                <Image
+                  source={{ uri: previewUri }}
+                  style={styles.previewImg}
+                  resizeMode="cover"
+                  accessibilityLabel="Pratinjau foto sampah yang dipilih"
+                />
+              ) : null}
+
+              {lookupNote ? (
+                <View style={styles.noteBanner}>
+                  <Text style={styles.noteText}>{lookupNote}</Text>
+                </View>
+              ) : null}
+
+              {formError ? (
+                <View accessibilityLiveRegion="polite" style={styles.errorBanner}>
+                  <Text style={styles.errorText}>{formError}</Text>
+                </View>
+              ) : null}
+
+              {categories.length === 0 ? (
+                <DataStateView
+                  kind="error"
+                  title="Kategori sampah belum dimuat"
+                  message="Pastikan server backend aktif untuk mengambil daftar kategori."
+                  actionLabel="Muat Ulang"
+                  onAction={() => refreshAll()}
+                />
+              ) : (
+                <>
+                  <Text style={styles.formLabel}>1. Kategori Sampah</Text>
+                  <View style={styles.catGrid}>
+                    {categories.map((cat) => {
+                      const selected = activeCategory?.id === cat.id;
+                      return (
+                        <TouchableOpacity
+                          key={cat.id}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          style={[
+                            styles.catCard,
+                            { width: catCardWidth },
+                            selected && { borderColor: Colors.primary, borderWidth: 2, backgroundColor: Colors.primarySoft },
+                            webPointer,
+                          ]}
+                          onPress={() => selectCategory(cat)}
+                        >
+                          <VisualMark
+                            icon={cat.slug}
+                            code={cat.emoji}
+                            title={cat.title}
+                            size={40}
+                          />
+                          <Text style={[styles.catTitle, selected && { color: Colors.primary }]}>
+                            {cat.short_label}
+                          </Text>
+                          <Text style={[styles.catPts, styles.tabular]}>{cat.points_per_kg} pts/kg</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+
+              <Text style={styles.formLabel}>2. Nama Barang Sampah</Text>
+              <TextInput
+                accessibilityLabel="Nama Barang Sampah"
+                style={styles.textInput}
+                value={itemName}
+                onChangeText={setItemName}
+                placeholder="Contoh: Botol PET, Sisa Sayuran, Kardus"
+                placeholderTextColor={Colors.textMuted}
+              />
+              <View style={styles.presetRow}>
+                {presets.map((p) => {
+                  const active = itemName === p;
+                  return (
+                    <TouchableOpacity
+                      key={p}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={[styles.presetChip, active && styles.presetChipActive, webPointer]}
+                      onPress={() => setItemName(p)}
+                    >
+                      <Text style={[styles.presetText, active && styles.presetTextActive]}>{p}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.formLabel}>3. Berat Sampah (kg)</Text>
+              <View style={styles.weightRow}>
+                {WEIGHT_PRESETS.map((w) => {
+                  const active = parsedWeight === w;
+                  return (
+                    <TouchableOpacity
+                      key={w}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={[styles.weightChip, active && styles.weightChipActive, webPointer]}
+                      onPress={() => setWeightInput(String(w))}
+                    >
+                      <Text style={[styles.weightText, styles.tabular, active && styles.weightTextActive]}>
+                        {w} kg
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <TextInput
+                accessibilityLabel="Berat dalam kilogram"
+                style={styles.textInput}
+                value={weightInput}
+                onChangeText={setWeightInput}
+                keyboardType="decimal-pad"
+                placeholder="Masukkan berat dalam kg, misalnya 0.5"
+                placeholderTextColor={Colors.textMuted}
+              />
+
+              <View style={styles.toggleBox}>
+                <View style={styles.toggleRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.toggleTitle}>Laporkan sebagai Hotspot Peta</Text>
+                    <Text style={styles.toggleSub}>Tambahkan titik timbulan baru di tab Peta</Text>
+                  </View>
+                  <Switch
+                    accessibilityLabel="Laporkan sebagai Hotspot Peta"
+                    value={reportHotspot}
+                    onValueChange={handleToggleHotspot}
+                    trackColor={{ false: Colors.border, true: Colors.primaryMid }}
+                    thumbColor={reportHotspot ? Colors.primary : Colors.surface}
+                  />
+                </View>
+                {reportHotspot ? (
+                  <View style={{ marginTop: 12 }}>
+                    <Text style={styles.subFieldLabel}>Nama Lokasi Hotspot (opsional)</Text>
+                    <TextInput
+                      accessibilityLabel="Nama Lokasi Hotspot"
+                      style={[styles.textInput, { marginBottom: 8 }]}
+                      value={hotspotName}
+                      onChangeText={setHotspotName}
+                      placeholder="Contoh: Sudut Gang RT.05"
+                      placeholderTextColor={Colors.textMuted}
+                    />
+                    <View style={styles.gpsBox}>
+                      <Text style={styles.gpsBoxText}>
+                        {gpsStatusText || 'Koordinat GPS akan dilampirkan otomatis saat tersedia.'}
+                      </Text>
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        style={[styles.gpsRefreshBtn, webPointer]}
+                        onPress={captureHotspotGps}
+                      >
+                        <Text style={styles.gpsRefreshText}>Ambil GPS</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : null}
+
+                <View style={[styles.toggleRow, styles.toggleDivider]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.toggleTitle}>Bagikan ke Forum Warga</Text>
+                    <Text style={styles.toggleSub}>Buat catatan aktivitas otomatis di tab Warga</Text>
+                  </View>
+                  <Switch
+                    accessibilityLabel="Bagikan ke Forum Warga"
+                    value={shareToCommunity}
+                    onValueChange={setShareToCommunity}
+                    trackColor={{ false: Colors.border, true: Colors.primaryMid }}
+                    thumbColor={shareToCommunity ? Colors.primary : Colors.surface}
+                  />
+                </View>
+              </View>
+
+              {activeCategory ? (
+                <View style={styles.guideCard}>
+                  <Text style={styles.guideTitle}>Cara Pengelolaan ({activeCategory.short_label})</Text>
+                  <View style={styles.stepsRow}>
+                    {activeCategory.steps.map((step, idx) => (
+                      <View key={idx} style={styles.stepItem}>
+                        <Text style={styles.stepIndex}>{idx + 1}</Text>
+                        <Text style={styles.stepLabel}>{step.label}</Text>
+                      </View>
+                    ))}
+                  </View>
+                  <Text style={styles.guideDesc}>{activeCategory.step_desc}</Text>
+                </View>
+              ) : null}
+
+              <View style={styles.rewardPreview}>
+                <Text style={styles.rewardPreviewLabel}>Estimasi Perolehan</Text>
+                <Text style={[styles.rewardPreviewVal, styles.tabular]}>
+                  +{estPoints} Green Points | +{estXp} XP | {estCo2} kg CO₂
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                accessibilityRole="button"
+                style={[styles.primaryBtn, submitting && { opacity: 0.7 }, webPointer]}
+                onPress={handleSaveToDatabase}
+                disabled={submitting}
+              >
+                {submitting ? (
+                  <ActivityIndicator color={Colors.white} />
+                ) : (
+                  <Text style={styles.primaryBtnText}>Simpan Catatan Sampah</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </View>
     );
   }
 
-  // ── PHASE 3: REALTIME DATABASE SAVE RESULT ──────────────────────────────────
+  // ── PHASE 3: SAVE RESULT ────────────────────────────────────────────────────
   return (
     <View style={styles.resultContainer}>
-      <StatusBar barStyle="dark-content" backgroundColor="#fff" />
-      <View style={styles.resultHeader}>
-        <TouchableOpacity style={styles.backBtn} onPress={resetToScan}>
-          <Text style={styles.backBtnText}>←</Text>
+      <StatusBar barStyle="dark-content" backgroundColor={Colors.surface} />
+      <View style={[styles.resultHeader, { paddingTop: Math.max(16, insets.top + 8) }]}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Kembali untuk scan ulang"
+          style={[styles.backBtn, { flexDirection: 'row', alignItems: 'center', gap: 6 }, webPointer]}
+          onPress={resetToScan}
+        >
+          <AppIcon name="arrow-left" size={15} color={Colors.primary} />
+          <Text style={styles.backBtnText}>Scan</Text>
         </TouchableOpacity>
-        <Text style={styles.resultHeaderTitle}>Tersimpan ke Database</Text>
-        <View style={{ width: 40 }} />
+        <Text accessibilityRole="header" style={styles.resultHeaderTitle}>Setoran Tercatat</Text>
+        <View style={{ width: 72 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.resultScroll} showsVerticalScrollIndicator={false}>
-        <View style={styles.successCard}>
-          <Text style={{ fontSize: 48, marginBottom: 10 }}>✅</Text>
-          <Text style={styles.successTitle}>Data Berhasil Disinkronkan!</Text>
-          <Text style={styles.successSub}>
-            {savedSummary?.item_name} ({savedSummary?.weight_kg} kg · {savedSummary?.category_title})
-          </Text>
+      <ScrollView
+        contentContainerStyle={[styles.resultScroll, { paddingBottom: Math.max(110, insets.bottom + 96) }]}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.contentMax}>
+          <View style={styles.successCard}>
+            <View style={styles.successBadge}>
+              <Text style={styles.successBadgeText}>Tersimpan</Text>
+            </View>
+            <Text style={styles.successTitle}>Catatan Sampah Berhasil Masuk</Text>
+            <Text style={styles.successSub}>
+              {savedSummary?.item_name} ({savedSummary?.weight_kg} kg, {savedSummary?.category_title})
+            </Text>
 
-          <View style={styles.successMetrics}>
-            <View style={styles.metricBox}>
-              <Text style={styles.metricVal}>+{savedSummary?.points_earned}</Text>
-              <Text style={styles.metricLbl}>Green Points</Text>
+            <View style={styles.successMetrics}>
+              <View style={styles.metricBox}>
+                <Text style={[styles.metricVal, styles.tabular]}>+{savedSummary?.points_earned}</Text>
+                <Text style={styles.metricLbl}>Green Points</Text>
+              </View>
+              <View style={styles.metricBox}>
+                <Text style={[styles.metricVal, styles.tabular]}>+{savedSummary?.xp_earned}</Text>
+                <Text style={styles.metricLbl}>XP</Text>
+              </View>
+              <View style={styles.metricBox}>
+                <Text style={[styles.metricVal, styles.tabular]}>{savedSummary?.co2_saved} kg</Text>
+                <Text style={styles.metricLbl}>Estimasi CO₂</Text>
+              </View>
             </View>
-            <View style={styles.metricBox}>
-              <Text style={styles.metricVal}>+{savedSummary?.xp_earned}</Text>
-              <Text style={styles.metricLbl}>XP</Text>
-            </View>
-            <View style={styles.metricBox}>
-              <Text style={styles.metricVal}>{savedSummary?.co2_saved} kg</Text>
-              <Text style={styles.metricLbl}>CO₂ Dihemat</Text>
-            </View>
+
+            {savedSummary?.leveled_up ? (
+              <View style={styles.bonusBanner}>
+                <Text style={styles.bonusText}>
+                  Naik Level: sekarang Lv.{savedSummary.user.level} ({savedSummary.user.level_name})
+                </Text>
+              </View>
+            ) : null}
+
+            {savedSummary?.completed_missions?.length > 0 ? (
+              <View style={styles.bonusBanner}>
+                <Text style={styles.bonusText}>
+                  Misi selesai: {savedSummary.completed_missions.join(', ')}
+                </Text>
+              </View>
+            ) : null}
+
+            {savedSummary?.hotspot_created ? (
+              <View style={styles.bonusBanner}>
+                <Text style={styles.bonusText}>Titik hotspot baru ditambahkan ke Peta.</Text>
+              </View>
+            ) : null}
+
+            {savedSummary?.post_created ? (
+              <View style={styles.bonusBanner}>
+                <Text style={styles.bonusText}>Aktivitas dibagikan ke Forum Warga.</Text>
+              </View>
+            ) : null}
           </View>
 
-          {savedSummary?.leveled_up ? (
-            <View style={styles.bonusBanner}>
-              <Text style={styles.bonusText}>
-                🎉 Naik Level! Sekarang Lv.{savedSummary.user.level} ({savedSummary.user.level_name})
-              </Text>
-            </View>
-          ) : null}
+          <View style={styles.syncChecklist}>
+            <Text style={styles.checklistTitle}>Pembaruan Otomatis Tersimpan:</Text>
+            <Text style={styles.checklistItem}>
+              Saldo poin aktif menjadi {savedSummary?.user?.green_points?.toLocaleString()} pts.
+            </Text>
+            <Text style={styles.checklistItem}>
+              Ringkasan Beranda, Peringkat RT, Misi, dan Analitik ikut diperbarui.
+            </Text>
+          </View>
 
-          {savedSummary?.completed_missions?.length > 0 ? (
-            <View style={styles.bonusBanner}>
-              <Text style={styles.bonusText}>
-                🎯 Misi Selesai: {savedSummary.completed_missions.join(', ')}
-              </Text>
-            </View>
-          ) : null}
-
-          {savedSummary?.hotspot_created ? (
-            <View style={styles.bonusBanner}>
-              <Text style={styles.bonusText}>📍 Hotspot baru otomatis ditambahkan ke Peta!</Text>
-            </View>
-          ) : null}
-
-          {savedSummary?.post_created ? (
-            <View style={styles.bonusBanner}>
-              <Text style={styles.bonusText}>📣 Aktivitas berhasil dibagikan ke Forum Komunitas!</Text>
-            </View>
-          ) : null}
+          <TouchableOpacity
+            accessibilityRole="button"
+            style={[styles.primaryBtn, webPointer]}
+            onPress={resetToScan}
+          >
+            <Text style={styles.primaryBtnText}>Catat Sampah Lagi</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            accessibilityRole="button"
+            style={[styles.secondaryBtn, { flexDirection: 'row', gap: 8 }, webPointer]}
+            onPress={() => router.push('/(tabs)/reward')}
+          >
+            <AppIcon name="voucher" size={17} color={Colors.primary} />
+            <Text style={styles.secondaryBtnText}>Redeem Poin ke Voucher</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            accessibilityRole="button"
+            style={[styles.secondaryBtn, webPointer]}
+            onPress={() => router.push('/(tabs)')}
+          >
+            <Text style={styles.secondaryBtnText}>Kembali ke Beranda</Text>
+          </TouchableOpacity>
         </View>
-
-        <View style={styles.syncChecklist}>
-          <Text style={styles.checklistTitle}>Fitur yang Otomatis Terbarui di MySQL:</Text>
-          <Text style={styles.checklistItem}>• Beranda: Total sampah mingguan, CO₂ & XP</Text>
-          <Text style={styles.checklistItem}>• Reward: Saldo poin ({savedSummary?.user?.green_points?.toLocaleString()} pts), Riwayat & Misi</Text>
-          <Text style={styles.checklistItem}>• Komunitas: Skor RT & Ranking Leaderboard</Text>
-          <Text style={styles.checklistItem}>• Analitik: Grafik pemilahan & komposisi sampah</Text>
-        </View>
-
-        <TouchableOpacity style={styles.primaryBtn} onPress={resetToScan}>
-          <Text style={styles.primaryBtnText}>Scan Sampah Lagi</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.secondaryBtn} onPress={() => router.push('/(tabs)')}>
-          <Text style={styles.secondaryBtnText}>Lihat Perubahan di Beranda</Text>
-        </TouchableOpacity>
       </ScrollView>
     </View>
   );
@@ -578,267 +681,358 @@ export default function ScanScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#000' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', padding: 24 },
-  permTitle: { color: Colors.textPrimary, fontSize: 17, fontWeight: '700', textAlign: 'center', marginBottom: 8 },
-  permSub: { color: Colors.textMuted, fontSize: 13, textAlign: 'center', marginBottom: 20, lineHeight: 20 },
-  allowBtn: { backgroundColor: '#1E7B35', paddingVertical: 14, paddingHorizontal: 28, borderRadius: 12 },
-  allowBtnText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
-  altBtn: {
-    backgroundColor: Colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 10,
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.background,
+    padding: 24,
   },
-  altBtnText: { fontSize: 13, fontWeight: '600', color: Colors.textPrimary },
+  permIconBox: {
+    width: 56,
+    height: 56,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.primarySoft,
+    borderWidth: 1,
+    borderColor: Colors.primaryMid,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  permTitle: {
+    fontFamily: FontFamily.extraBold,
+    color: Colors.textPrimary,
+    fontSize: 18,
+    textAlign: 'center',
+    marginBottom: 8,
+    includeFontPadding: false,
+  },
+  permSub: {
+    fontFamily: FontFamily.regular,
+    color: Colors.textSecondary,
+    fontSize: 14,
+    textAlign: 'center',
+    marginBottom: 20,
+    lineHeight: 20,
+    maxWidth: 360,
+    includeFontPadding: false,
+  },
+  allowBtn: {
+    backgroundColor: Colors.primaryDark,
+    minHeight: 48,
+    paddingHorizontal: 24,
+    borderRadius: Radius.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  allowBtnText: { fontFamily: FontFamily.bold, color: Colors.white, fontSize: 15, includeFontPadding: false },
 
   maskOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.62)',
+    backgroundColor: 'rgba(15, 25, 18, 0.72)',
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 20,
   },
-  header: {
-    position: 'absolute',
-    top: Platform.OS === 'ios' ? 58 : 40,
-    width: '100%',
-    alignItems: 'center',
-  },
-  headerTitle: { color: '#fff', fontSize: 20, fontWeight: 'bold' },
+  headerTitle: { fontFamily: FontFamily.extraBold, color: Colors.white, fontSize: 19, marginBottom: 8, includeFontPadding: false },
   instruction: {
-    position: 'absolute',
-    bottom: 22,
-    color: '#fff',
-    fontSize: 14,
+    color: Colors.textInverseMuted,
+    fontSize: 13,
     textAlign: 'center',
-    paddingHorizontal: 28,
-    lineHeight: 20,
+    lineHeight: 19,
+    maxWidth: 340,
   },
-  corner: { position: 'absolute', width: 38, height: 38, borderColor: '#fff' },
+  corner: { position: 'absolute', width: 34, height: 34, borderColor: Colors.white },
   topLeft: { top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4 },
   topRight: { top: 0, right: 0, borderTopWidth: 4, borderRightWidth: 4 },
   bottomLeft: { bottom: 0, left: 0, borderBottomWidth: 4, borderLeftWidth: 4 },
   bottomRight: { bottom: 0, right: 0, borderBottomWidth: 4, borderRightWidth: 4 },
-  scanLine: {
-    position: 'absolute',
-    width: '100%',
-    height: 3,
-    backgroundColor: Colors.primaryLight,
-    elevation: 5,
-  },
-  bottomMask: { justifyContent: 'flex-start', paddingTop: 28 },
+  scanLine: { position: 'absolute', width: '100%', height: 3, backgroundColor: Colors.accentSoft },
+  bottomMask: { justifyContent: 'flex-start', paddingTop: 24 },
   actionRow: {
     flexDirection: 'row',
     width: '100%',
-    justifyContent: 'space-evenly',
+    maxWidth: 420,
+    justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 16,
+    gap: 36,
   },
-  actionBtn: { alignItems: 'center' },
+  actionBtn: { alignItems: 'center', minWidth: 86, minHeight: 74, justifyContent: 'center' },
   actionIconBg: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: 'rgba(255,255,255,0.22)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.5)',
+    borderColor: Colors.white,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 6,
   },
   captureBtn: {
-    width: 66,
-    height: 66,
-    borderRadius: 33,
+    width: 62,
+    height: 62,
+    borderRadius: 31,
     borderWidth: 3,
-    borderColor: '#fff',
+    borderColor: Colors.white,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 6,
   },
   captureInner: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: Colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  actionText: { color: '#fff', fontSize: 12, fontWeight: '600' },
+  actionText: { fontFamily: FontFamily.bold, color: Colors.white, fontSize: 12, includeFontPadding: false },
 
   resultContainer: { flex: 1, backgroundColor: Colors.background },
   resultHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: Platform.OS === 'ios' ? 56 : 40,
-    paddingBottom: 14,
-    paddingHorizontal: 20,
-    backgroundColor: '#fff',
+    paddingBottom: 12,
+    paddingHorizontal: 16,
+    backgroundColor: Colors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.borderLight,
+    borderBottomColor: Colors.border,
   },
-  backBtn: { width: 40, height: 40, justifyContent: 'center' },
-  backBtnText: { fontSize: 24, color: Colors.textPrimary },
-  resultHeaderTitle: { fontSize: 17, fontWeight: 'bold', color: Colors.textPrimary },
-  resultScroll: { padding: 20, paddingBottom: 110 },
+  backBtn: { minWidth: 72, minHeight: 44, justifyContent: 'center' },
+  backBtnText: { fontFamily: FontFamily.bold, fontSize: 14, color: Colors.primary, includeFontPadding: false },
+  resultHeaderTitle: { fontFamily: FontFamily.extraBold, fontSize: 16, color: Colors.textPrimary, includeFontPadding: false },
+  resultScroll: { padding: 16, alignItems: 'center' },
+  contentMax: { width: '100%', maxWidth: 520 },
+  tabular: { fontVariant: ['tabular-nums'] },
 
-  previewImg: { width: '100%', height: 180, borderRadius: 16, marginBottom: 14 },
+  previewImg: { width: '100%', height: 180, borderRadius: Radius.lg, marginBottom: 12 },
   noteBanner: {
     backgroundColor: Colors.primarySoft,
     borderRadius: Radius.md,
     padding: 12,
-    marginBottom: 16,
-    borderWidth: 0.5,
+    marginBottom: 14,
+    borderWidth: 1,
     borderColor: Colors.primaryMid,
   },
-  noteText: { fontSize: 13, color: Colors.primary, fontWeight: '600' },
-
-  formLabel: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary, marginBottom: 8, marginTop: 4 },
-  catGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
-  catCard: {
-    width: (width - 40 - 8) / 2,
-    backgroundColor: '#fff',
-    borderRadius: 14,
+  noteText: { fontFamily: FontFamily.semiBold, fontSize: 13, color: Colors.primary, includeFontPadding: false },
+  errorBanner: {
+    backgroundColor: Colors.dangerSoft,
+    borderRadius: Radius.md,
     padding: 12,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    alignItems: 'center',
-    gap: 4,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: Colors.dangerBorder,
   },
-  catTitle: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
-  catPts: { fontSize: 11, color: Colors.textMuted },
+  errorText: { fontFamily: FontFamily.bold, fontSize: 13, color: Colors.danger, includeFontPadding: false },
+
+  formLabel: { fontFamily: FontFamily.extraBold, fontSize: 13, color: Colors.textPrimary, marginBottom: 8, marginTop: 4, includeFontPadding: false },
+  subFieldLabel: { fontFamily: FontFamily.bold, fontSize: 12, color: Colors.textPrimary, marginBottom: 6, includeFontPadding: false },
+  catGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
+  catCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.md,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    minHeight: 56,
+    borderWidth: 1,
+    borderColor: Colors.borderControl,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  catTitle: { fontFamily: FontFamily.bold, fontSize: 14, color: Colors.textPrimary, includeFontPadding: false },
+  catPts: { fontFamily: FontFamily.semiBold, fontSize: 12, color: Colors.textMuted, includeFontPadding: false },
 
   textInput: {
-    backgroundColor: '#fff',
+    backgroundColor: Colors.surface,
     borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
+    borderColor: Colors.borderControl,
+    borderRadius: Radius.md,
     paddingHorizontal: 14,
-    paddingVertical: 11,
+    minHeight: 48,
+    fontFamily: FontFamily.medium,
     fontSize: 14,
     color: Colors.textPrimary,
     marginBottom: 10,
+    includeFontPadding: false,
   },
-  presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 16 },
+  presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
   presetChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: Radius.full,
-    backgroundColor: Colors.surfaceAlt,
-    borderWidth: 0.5,
-    borderColor: Colors.border,
+    paddingHorizontal: 12,
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.borderControl,
   },
-  presetChipActive: { backgroundColor: Colors.primarySoft, borderColor: Colors.primary },
-  presetText: { fontSize: 12, color: Colors.textSecondary },
-  presetTextActive: { color: Colors.primary, fontWeight: '700' },
+  presetChipActive: { backgroundColor: Colors.primarySoft, borderColor: Colors.primary, borderWidth: 2 },
+  presetText: { fontFamily: FontFamily.semiBold, fontSize: 12, color: Colors.textSecondary, includeFontPadding: false },
+  presetTextActive: { fontFamily: FontFamily.bold, color: Colors.primary },
 
   weightRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
   weightChip: {
     flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: '#fff',
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surface,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Colors.borderControl,
     alignItems: 'center',
   },
-  weightChipActive: { backgroundColor: Colors.primarySoft, borderColor: Colors.primary },
-  weightText: { fontSize: 13, fontWeight: '600', color: Colors.textSecondary },
-  weightTextActive: { color: Colors.primary, fontWeight: '700' },
+  weightChipActive: { backgroundColor: Colors.primarySoft, borderColor: Colors.primary, borderWidth: 2 },
+  weightText: { fontFamily: FontFamily.semiBold, fontSize: 13, color: Colors.textSecondary, includeFontPadding: false },
+  weightTextActive: { fontFamily: FontFamily.bold, color: Colors.primary },
 
   toggleBox: {
-    backgroundColor: '#fff',
-    borderRadius: 14,
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
     padding: 14,
-    borderWidth: 0.5,
+    borderWidth: 1,
     borderColor: Colors.border,
-    marginVertical: 12,
+    marginVertical: 10,
   },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  toggleTitle: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
-  toggleSub: { fontSize: 11, color: Colors.textMuted, marginTop: 2 },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
+  toggleDivider: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: Colors.borderLight,
+  },
+  toggleTitle: { fontFamily: FontFamily.bold, fontSize: 13, color: Colors.textPrimary, includeFontPadding: false },
+  toggleSub: { fontFamily: FontFamily.regular, fontSize: 12, color: Colors.textMuted, marginTop: 2, includeFontPadding: false },
+  gpsBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    backgroundColor: Colors.background,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  gpsBoxText: { flex: 1, fontFamily: FontFamily.regular, fontSize: 12, color: Colors.textSecondary, lineHeight: 17, includeFontPadding: false },
+  gpsRefreshBtn: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.primarySoft,
+    justifyContent: 'center',
+  },
+  gpsRefreshText: { fontFamily: FontFamily.bold, fontSize: 12, color: Colors.primary, includeFontPadding: false },
 
   guideCard: {
-    backgroundColor: '#fff',
-    borderRadius: 14,
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
     padding: 14,
-    borderWidth: 0.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 14,
   },
-  guideTitle: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary, marginBottom: 10 },
-  stepsRow: { flexDirection: 'row', justifyContent: 'space-around', marginBottom: 10 },
-  stepItem: { alignItems: 'center', gap: 4 },
-  stepLabel: { fontSize: 11, fontWeight: '600', color: Colors.textSecondary },
-  guideDesc: { fontSize: 12, color: Colors.textMuted, lineHeight: 18 },
+  guideTitle: { fontFamily: FontFamily.extraBold, fontSize: 13, color: Colors.textPrimary, marginBottom: 10, includeFontPadding: false },
+  stepsRow: { flexDirection: 'row', justifyContent: 'space-around', marginBottom: 10, gap: 8 },
+  stepItem: { alignItems: 'center', flex: 1, gap: 4 },
+  stepIndex: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: Colors.primarySoft,
+    color: Colors.primary,
+    fontFamily: FontFamily.extraBold,
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 24,
+    includeFontPadding: false,
+  },
+  stepLabel: { fontFamily: FontFamily.semiBold, fontSize: 12, color: Colors.textSecondary, textAlign: 'center', includeFontPadding: false },
+  guideDesc: { fontFamily: FontFamily.regular, fontSize: 12, color: Colors.textMuted, lineHeight: 18, includeFontPadding: false },
 
   rewardPreview: {
-    backgroundColor: Colors.amberSoft,
-    borderRadius: 12,
+    backgroundColor: Colors.accentSoft,
+    borderRadius: Radius.md,
     padding: 14,
-    borderWidth: 0.5,
-    borderColor: Colors.amberLight,
-    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: Colors.accentBorder,
+    marginBottom: 14,
     alignItems: 'center',
   },
-  rewardPreviewLabel: { fontSize: 11, color: Colors.warning, fontWeight: '600' },
-  rewardPreviewVal: { fontSize: 14, color: Colors.textPrimary, fontWeight: '800', marginTop: 3 },
+  rewardPreviewLabel: { fontFamily: FontFamily.bold, fontSize: 12, color: Colors.accent, includeFontPadding: false },
+  rewardPreviewVal: { fontFamily: FontFamily.extraBold, fontSize: 14, color: Colors.textPrimary, marginTop: 4, includeFontPadding: false },
 
   primaryBtn: {
-    backgroundColor: '#1E7B35',
-    paddingVertical: 16,
-    borderRadius: 14,
+    backgroundColor: Colors.primaryDark,
+    minHeight: 50,
+    borderRadius: Radius.md,
+    justifyContent: 'center',
     alignItems: 'center',
-    ...Shadow.sm,
+    ...Shadow.md,
   },
-  primaryBtnText: { color: '#fff', fontSize: 16, fontWeight: 'bold' },
+  primaryBtnText: { fontFamily: FontFamily.bold, color: Colors.white, fontSize: 15, includeFontPadding: false },
   secondaryBtn: {
     marginTop: 10,
-    backgroundColor: '#fff',
-    paddingVertical: 14,
-    borderRadius: 14,
+    backgroundColor: Colors.surface,
+    minHeight: 48,
+    borderRadius: Radius.md,
+    justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: Colors.primary,
+    borderColor: Colors.borderControl,
   },
-  secondaryBtnText: { color: Colors.primary, fontSize: 14, fontWeight: '700' },
+  secondaryBtnText: { fontFamily: FontFamily.bold, color: Colors.primary, fontSize: 14, includeFontPadding: false },
 
   successCard: {
-    backgroundColor: '#fff',
-    borderRadius: 20,
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
     padding: 20,
     alignItems: 'center',
-    marginBottom: 16,
-    ...Shadow.sm,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 14,
+    ...Shadow.md,
   },
-  successTitle: { fontSize: 20, fontWeight: '800', color: Colors.textPrimary },
-  successSub: { fontSize: 13, color: Colors.textMuted, marginTop: 4, textAlign: 'center' },
-  successMetrics: { flexDirection: 'row', gap: 10, width: '100%', marginTop: 18 },
+  successBadge: {
+    backgroundColor: Colors.successSoft,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: Radius.sm,
+    marginBottom: 10,
+  },
+  successBadgeText: { fontFamily: FontFamily.extraBold, fontSize: 12, color: Colors.success, includeFontPadding: false },
+  successTitle: { fontFamily: FontFamily.extraBold, fontSize: 19, color: Colors.textPrimary, textAlign: 'center', includeFontPadding: false },
+  successSub: { fontFamily: FontFamily.regular, fontSize: 13, color: Colors.textSecondary, marginTop: 4, textAlign: 'center', includeFontPadding: false },
+  successMetrics: { flexDirection: 'row', gap: 8, width: '100%', marginTop: 16 },
   metricBox: {
     flex: 1,
     backgroundColor: Colors.primarySoft,
-    borderRadius: 12,
+    borderRadius: Radius.md,
     padding: 12,
     alignItems: 'center',
   },
-  metricVal: { fontSize: 16, fontWeight: '800', color: Colors.primary },
-  metricLbl: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
+  metricVal: { fontFamily: FontFamily.extraBold, fontSize: 16, color: Colors.primary, includeFontPadding: false },
+  metricLbl: { fontFamily: FontFamily.medium, fontSize: 11, color: Colors.textSecondary, marginTop: 2, includeFontPadding: false },
   bonusBanner: {
     width: '100%',
-    backgroundColor: Colors.amberSoft,
-    borderRadius: 10,
+    backgroundColor: Colors.accentSoft,
+    borderRadius: Radius.sm,
     padding: 10,
     marginTop: 10,
+    borderWidth: 1,
+    borderColor: Colors.accentBorder,
   },
-  bonusText: { fontSize: 12, color: Colors.warning, fontWeight: '700', textAlign: 'center' },
+  bonusText: { fontFamily: FontFamily.bold, fontSize: 12, color: Colors.accent, textAlign: 'center', includeFontPadding: false },
   syncChecklist: {
-    backgroundColor: '#fff',
-    borderRadius: 14,
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
     padding: 16,
-    borderWidth: 0.5,
+    borderWidth: 1,
     borderColor: Colors.border,
-    marginBottom: 20,
+    marginBottom: 16,
   },
-  checklistTitle: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary, marginBottom: 8 },
-  checklistItem: { fontSize: 12, color: Colors.textSecondary, lineHeight: 20 },
+  checklistTitle: { fontFamily: FontFamily.extraBold, fontSize: 13, color: Colors.textPrimary, marginBottom: 6, includeFontPadding: false },
+  checklistItem: { fontFamily: FontFamily.regular, fontSize: 13, color: Colors.textSecondary, lineHeight: 20, includeFontPadding: false },
 });

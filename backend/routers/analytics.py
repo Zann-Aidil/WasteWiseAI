@@ -1,4 +1,4 @@
-"""Analytics routes calculating real-time SQL/Python metrics across selectable periods."""
+"""Analytics routes calculating verifiable metrics across selectable periods."""
 
 from datetime import timedelta
 
@@ -57,7 +57,7 @@ def get_analytics(
             chart.append({
                 "label": DAY_NAMES_ID[d.weekday()],
                 "kg": kg,
-                "color": "#2D7A3A" if kg >= 0.7 else "#81C784",
+                "color": "#1E6B34" if kg >= 0.7 else "#6CA97B",
             })
     elif cfg["mode"] == "weekly":
         for idx in range(5):
@@ -70,7 +70,7 @@ def get_analytics(
             chart.insert(0, {
                 "label": f"M-{5 - idx}",
                 "kg": kg,
-                "color": "#2D7A3A" if kg >= 1.5 else "#4DB6AC",
+                "color": "#1E6B34" if kg >= 1.5 else "#6CA97B",
             })
     else:
         bucket_days = cfg["days"] // cfg["buckets"]
@@ -84,15 +84,19 @@ def get_analytics(
             chart.insert(0, {
                 "label": f"P{cfg['buckets'] - idx}",
                 "kg": kg,
-                "color": "#2D7A3A" if kg >= 2.0 else "#81C784",
+                "color": "#1E6B34" if kg >= 2.0 else "#6CA97B",
             })
 
     total_period_kg = round(sum(s.weight_kg for s in period_scans), 2)
 
     # 2. Waste composition for selected period
     comp_totals = {c.id: 0.0 for c in categories}
+    comp_counts = {c.id: 0 for c in categories}
+    comp_points = {c.id: 0 for c in categories}
     for s in period_scans:
         comp_totals[s.category_id] = comp_totals.get(s.category_id, 0.0) + s.weight_kg
+        comp_counts[s.category_id] = comp_counts.get(s.category_id, 0) + 1
+        comp_points[s.category_id] = comp_points.get(s.category_id, 0) + s.points_earned
 
     composition = []
     for c in categories:
@@ -100,11 +104,13 @@ def get_analytics(
         composition.append({
             "label": c.short_label,
             "kg": round(comp_totals[c.id], 2),
+            "count": comp_counts[c.id],
+            "points": comp_points[c.id],
             "pct": pct,
             "color": c.color,
         })
 
-    # 3. Cumulative impact across all time
+    # 3. Real cumulative records + clearly labeled CO2/water/energy estimates
     total_kg_all = round(sum(s.weight_kg for s in all_user_scans), 2)
     total_co2 = round(sum(s.co2_saved for s in all_user_scans), 2)
     total_water = round(
@@ -113,16 +119,17 @@ def get_analytics(
     total_energy = round(
         sum(s.weight_kg * (cat_map[s.category_id].energy_per_kg if s.category_id in cat_map else 2.0) for s in all_user_scans)
     )
-    trees_equiv = max(1 if total_co2 > 0 else 0, round(total_co2 / 0.5))
     days_joined = max(1, (now - (current_user.created_at or now)).days + 1)
+    avg_per_scan = round(total_kg_all / len(all_user_scans), 2) if all_user_scans else 0.0
 
     impact_stats = [
-        {"value": f"{total_kg_all} kg", "label": "Sampah dipilah", "color": "#2D7A3A"},
-        {"value": f"{total_co2} kg", "label": "CO₂ dihemat", "color": "#00897B"},
-        {"value": f"{total_water} L", "label": "Air dihemat", "color": "#2563EB"},
-        {"value": f"{total_energy} kWh", "label": "Energi daur ulang", "color": "#F59E0B"},
-        {"value": f"{trees_equiv} pohon", "label": "Setara tanam", "color": "#7C3AED"},
-        {"value": f"{days_joined} hari", "label": "Aktif bergabung", "color": "#EF4444"},
+        {"value": f"{total_kg_all} kg", "label": "Total dipilah", "color": "#1E6B34"},
+        {"value": f"{len(all_user_scans)} kali", "label": "Jumlah scan", "color": "#1E6B34"},
+        {"value": f"{avg_per_scan} kg", "label": "Rata-rata per scan", "color": "#1D4ED8"},
+        {"value": f"{total_co2} kg", "label": "Estimasi CO₂", "color": "#1E6B34"},
+        {"value": f"{total_water} L", "label": "Estimasi air", "color": "#1D4ED8"},
+        {"value": f"{total_energy} kWh", "label": "Estimasi energi", "color": "#9A5B00"},
+        {"value": f"{days_joined} hari", "label": "Lama bergabung", "color": "#142217"},
     ]
 
     # 4. Community comparison (user vs real average across all users)
@@ -137,33 +144,29 @@ def get_analytics(
         {"label": "Sampah dipilah", "you": total_kg_all, "avg": avg_kg, "unit": "kg"},
         {"label": "Poin saat ini", "you": current_user.green_points or 0, "avg": avg_pts, "unit": "pts"},
         {"label": "Scan dilakukan", "you": len(all_user_scans), "avg": avg_scans, "unit": "kali"},
-        {"label": "CO₂ dihemat", "you": total_co2, "avg": avg_co2, "unit": "kg"},
+        {"label": "Estimasi CO₂", "you": total_co2, "avg": avg_co2, "unit": "kg"},
     ]
 
-    # 5. Dynamic SDG contribution
-    sdgs = [
-        {"num": "11", "title": "Kota Berkelanjutan", "pct": min(100, 35 + len(all_user_scans) * 6), "color": "#F59E0B"},
-        {"num": "12", "title": "Produksi Bertanggung Jawab", "pct": min(100, 40 + round(total_kg_all * 5)), "color": "#2D7A3A"},
-        {"num": "13", "title": "Penanganan Perubahan Iklim", "pct": min(100, 30 + round(total_co2 * 7)), "color": "#00897B"},
-    ]
-
-    projected_monthly = round(max(total_period_kg * 1.15, total_kg_all * 1.1), 1)
-    insight_msg = (
-        f"Dalam {period.lower()} terakhir kamu sudah mencatat {total_period_kg} kg sampah "
-        f"({len(period_scans)} kali scan). Dengan konsistensi ini, capaianmu diproyeksikan "
-        f"menembus {projected_monthly} kg pada periode berikutnya."
+    summary_msg = (
+        f"Dalam {period.lower()} terakhir tercatat {total_period_kg} kg sampah dari {len(period_scans)} kali scan. "
+        "Angka estimasi CO₂, air, dan energi dihitung langsung dari berat per kategori di database."
     )
 
     return {
         "period": period,
         "total_kg": total_period_kg,
+        "scan_count": len(period_scans),
+        "cumulative": {
+            "total_kg": total_kg_all,
+            "scan_count": len(all_user_scans),
+            "co2_saved": total_co2,
+        },
         "chart": chart,
         "composition": composition,
         "impact_stats": impact_stats,
         "insight": {
-            "title": f"Proyeksi Periode Berikutnya ({now.year})",
-            "message": insight_msg,
+            "title": f"Ringkasan Periode {period}",
+            "message": summary_msg,
         },
         "comparison": comparison,
-        "sdgs": sdgs,
     }

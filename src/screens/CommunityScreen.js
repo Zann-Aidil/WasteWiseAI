@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useState } from 'react';
 import {
-  Animated,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StatusBar,
@@ -11,134 +12,159 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { Avatar, LiveBadge, SectionHeader } from '../components/UIComponents';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Avatar, DataStateView, LiveBadge, SectionHeader } from '../components/UIComponents';
 import { useAuth } from '../context/AuthContext';
 import { useWasteWise } from '../context/WasteWiseContext';
-import { Colors, Radius, Shadow, Spacing, Typography } from '../theme/colors';
+import { Colors, FontFamily, Radius, Shadow, Spacing, Typography } from '../theme/colors';
 import { showNotice } from '../utils/feedback';
+import { useReducedMotion } from '../utils/motion';
 
 const POST_TAGS = ['Diskusi', 'Tips Pilah', 'Pengumuman', 'Aksi Hijau'];
+const webPointer = Platform.OS === 'web' ? { cursor: 'pointer' } : null;
 
-const ProgressBar = ({ value, max, color }) => {
+const ProgressBar = ({ value, max, color, trackColor = Colors.border }) => {
   const pct = max > 0 ? Math.min((value / max) * 100, 100) : 0;
   return (
-    <View style={pb.track}>
+    <View style={[pb.track, { backgroundColor: trackColor }]}>
       <View style={[pb.fill, { width: `${pct}%`, backgroundColor: color }]} />
     </View>
   );
 };
 
 const pb = StyleSheet.create({
-  track: { height: 8, backgroundColor: Colors.border, borderRadius: 4, overflow: 'hidden', flex: 1 },
+  track: { height: 8, borderRadius: 4, overflow: 'hidden', flex: 1 },
   fill: { height: '100%', borderRadius: 4 },
 });
 
-const PostCard = ({ post, onLike, onOpenComments }) => {
-  const [scaleAnim] = useState(() => new Animated.Value(1));
-
-  const handleLikePress = () => {
-    Animated.sequence([
-      Animated.timing(scaleAnim, { toValue: 1.3, duration: 90, useNativeDriver: true }),
-      Animated.timing(scaleAnim, { toValue: 1, duration: 90, useNativeDriver: true }),
-    ]).start();
-    onLike(post.id);
-  };
-
-  return (
-    <View style={styles.postCard}>
-      <View style={styles.postHeader}>
-        <Avatar initials={post.initials} color={post.avatarColor} size={40} />
-        <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <Text style={styles.postAuthor}>{post.author}</Text>
-            {post.trending ? (
-              <View style={styles.trendBadge}>
-                <Text style={styles.trendText}>🔥 Populer</Text>
-              </View>
-            ) : null}
-          </View>
-          <Text style={styles.postMeta}>{post.role} · {post.time}</Text>
+const PostCard = ({ post, onLike, onOpenComments }) => (
+  <View style={styles.postCard}>
+    <View style={styles.postHeader}>
+      <Avatar
+        userId={post.user_id}
+        name={post.author}
+        initials={post.initials}
+        color={post.avatarColor}
+        size={40}
+      />
+      <View style={{ flex: 1 }}>
+        <View style={styles.postAuthorRow}>
+          <Text style={styles.postAuthor}>{post.author}</Text>
+          {post.tag ? (
+            <View style={styles.tagBadge}>
+              <Text style={styles.tagBadgeText}>{post.tag}</Text>
+            </View>
+          ) : null}
+          {post.trending ? (
+            <View style={styles.trendBadge}>
+              <Text style={styles.trendText}>Populer</Text>
+            </View>
+          ) : null}
         </View>
-      </View>
-
-      <Text style={styles.postContent}>{post.content}</Text>
-
-      <View style={styles.postFooter}>
-        <TouchableOpacity style={styles.reactBtn} onPress={handleLikePress} activeOpacity={0.8}>
-          <Animated.Text style={[styles.reactIcon, { transform: [{ scale: scaleAnim }] }]}>
-            {post.liked ? '❤️' : '🤍'}
-          </Animated.Text>
-          <Text style={[styles.reactCount, post.liked && { color: Colors.coral }]}>{post.likes}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.reactBtn} onPress={() => onOpenComments(post)} activeOpacity={0.8}>
-          <Text style={styles.reactIcon}>💬</Text>
-          <Text style={styles.reactCount}>{post.comments_count}</Text>
-        </TouchableOpacity>
+        <Text style={styles.postMeta}>{post.role}, {post.time}</Text>
       </View>
     </View>
-  );
-};
+
+    <Text style={styles.postContent}>{post.content}</Text>
+
+    <View style={styles.postFooter}>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityState={{ selected: Boolean(post.liked) }}
+        accessibilityLabel={post.liked ? `Batal suka, ${post.likes} suka` : `Sukai postingan, ${post.likes} suka`}
+        style={[styles.reactBtn, post.liked && styles.reactBtnLiked, webPointer]}
+        onPress={() => onLike(post.id)}
+        activeOpacity={0.8}
+      >
+        <Text style={[styles.reactLabel, post.liked && styles.reactLabelLiked]}>
+          {post.liked ? 'Disukai' : 'Suka'} ({post.likes})
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel={`Lihat ${post.comments_count} komentar`}
+        style={[styles.reactBtn, webPointer]}
+        onPress={() => onOpenComments(post)}
+        activeOpacity={0.8}
+      >
+        <Text style={styles.reactLabel}>Komentar ({post.comments_count})</Text>
+      </TouchableOpacity>
+    </View>
+  </View>
+);
 
 const ChallengeCard = ({ challenge }) => {
   const teams = challenge?.teams || [];
+  const matchupTitle =
+    teams.length >= 2
+      ? `${teams[0].name.replace(' (Anda)', '')} vs ${teams[1].name.replace(' (Anda)', '')}`
+      : challenge?.title || 'Kompetisi Pemilahan Antar-RT';
   return (
-    <LinearGradient colors={['#1B5E20', '#2E7D32']} style={styles.challengeCard}>
-      <View style={styles.challengeTop}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.challengeLabel}>Kompetisi Berjalan</Text>
-          <Text style={styles.challengeTitle}>{challenge?.title || 'Kompetisi RT Terhijau'}</Text>
-          <Text style={styles.challengeSub}>{challenge?.subtitle || 'Dihitung real-time dari scan warga'}</Text>
-        </View>
-        <View style={styles.trophyBox}>
-          <Text style={{ fontSize: 38 }}>🏆</Text>
-        </View>
-      </View>
+    <LinearGradient colors={Colors.gradientHero} style={styles.challengeCard}>
+      <Text style={styles.challengeLabel}>Kompetisi Antar-RT</Text>
+      <Text style={styles.challengeTitle}>{matchupTitle}</Text>
+      <Text style={styles.challengeSub}>
+        {challenge?.subtitle || 'Total berat terpilah dihitung langsung dari catatan scan warga'}
+      </Text>
 
       <View style={styles.challengeScores}>
         {teams.map((team, i) => (
-          <View key={i} style={{ marginBottom: 8 }}>
+          <View key={i} style={{ marginBottom: 10 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-              <Text style={[styles.teamName, team.isYou && { color: '#A8E6CF' }]}>{team.name}</Text>
-              <Text style={styles.teamKg}>{team.kg} kg</Text>
+              <Text style={[styles.teamName, team.isYou && { color: Colors.accentSoft, fontWeight: '700' }]}>
+                {team.name}
+              </Text>
+              <Text style={[styles.teamKg, styles.tabular]}>{team.kg} kg</Text>
             </View>
             <ProgressBar
               value={team.kg}
               max={team.max || 30}
-              color={team.isYou ? '#A8E6CF' : 'rgba(255,255,255,0.3)'}
+              color={team.isYou ? Colors.accentSoft : 'rgba(255,255,255,0.45)'}
+              trackColor="rgba(255,255,255,0.22)"
             />
           </View>
         ))}
       </View>
 
       <View style={styles.challengeFooter}>
-        <Text style={styles.challengeFooterText}>
-          Target RT: {challenge?.target_kg || 30} kg · Diperbarui otomatis setiap kali warga scan
+        <Text style={[styles.challengeFooterText, styles.tabular]}>
+          Target RT: {challenge?.target_kg || 30} kg, diperbarui setiap kali warga mencatat scan
         </Text>
       </View>
     </LinearGradient>
   );
 };
 
-const LeaderboardRow = ({ rank, name, initials, rt, color, pts, isYou }) => (
-  <View style={[styles.lbRow, isYou && styles.lbRowYou]}>
-    <Text style={styles.lbRank}>
-      {rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`}
-    </Text>
-    <Avatar initials={initials} color={color} size={34} />
+const LeaderboardRow = ({ rank, user_id, name, initials, rt, color, pts, isYou, isLast }) => (
+  <View style={[styles.lbRow, isYou && styles.lbRowYou, !isLast && styles.lbRowBorder]}>
+    <View style={[styles.lbRankBadge, rank <= 3 && styles.lbRankTop]}>
+      <Text style={[styles.lbRank, styles.tabular, rank <= 3 && styles.lbRankTopText]}>#{rank}</Text>
+    </View>
+    <Avatar userId={user_id} name={name} initials={initials} color={color} size={38} />
     <View style={{ flex: 1 }}>
       <Text style={[styles.lbName, isYou && { color: Colors.primary, fontWeight: Typography.weightBold }]}>
         {name}{isYou ? ' (Kamu)' : ''}
       </Text>
       <Text style={styles.lbRt}>{rt}</Text>
     </View>
-    <Text style={styles.lbPts}>{pts.toLocaleString()} pts</Text>
+    <Text style={[styles.lbPts, styles.tabular]}>{pts.toLocaleString()} pts</Text>
   </View>
 );
 
 export default function CommunityScreen() {
+  const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const { user } = useAuth();
-  const { community, syncing, realtimeConnected, refreshAll, createPost, toggleLike, addComment } = useWasteWise();
+  const {
+    community,
+    syncing,
+    syncError,
+    realtimeConnected,
+    refreshAll,
+    createPost,
+    toggleLike,
+    addComment,
+  } = useWasteWise();
 
   const [tab, setTab] = useState('feed');
   const [composeOpen, setComposeOpen] = useState(false);
@@ -151,9 +177,9 @@ export default function CommunityScreen() {
   const [commenting, setCommenting] = useState(false);
 
   const TABS = [
-    { key: 'feed', label: '📰 Forum' },
-    { key: 'challenge', label: '🏆 Kompetisi' },
-    { key: 'leaderboard', label: '📊 Ranking' },
+    { key: 'feed', label: 'Forum' },
+    { key: 'challenge', label: 'Kompetisi' },
+    { key: 'leaderboard', label: 'Ranking' },
   ];
 
   const feed = community?.feed || [];
@@ -162,7 +188,7 @@ export default function CommunityScreen() {
 
   const handleCreatePost = async () => {
     if (!postText.trim()) {
-      showNotice('Teks Kosong', 'Tulis informasi atau tips terlebih dahulu.');
+      showNotice('Isi Pesan Kosong', 'Tulis informasi atau tips terlebih dahulu.');
       return;
     }
     setPosting(true);
@@ -194,135 +220,216 @@ export default function CommunityScreen() {
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" backgroundColor={Colors.background} />
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.headerTitle}>Komunitas</Text>
-          <Text style={styles.headerSub}>
-            {community?.user_rt || user?.rt || 'RT.05'} · {community?.member_count || 1} warga terdaftar
-          </Text>
-        </View>
-        <LiveBadge label={realtimeConnected ? 'Live' : 'Sync'} online={realtimeConnected} />
-      </View>
 
-      <View style={styles.tabs}>
-        {TABS.map((t) => (
-          <TouchableOpacity
-            key={t.key}
-            style={[styles.tab, tab === t.key && styles.tabActive]}
-            onPress={() => setTab(t.key)}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.tabText, tab === t.key && styles.tabTextActive]}>{t.label}</Text>
-          </TouchableOpacity>
-        ))}
+      <View style={[styles.headerWrap, { paddingTop: Math.max(20, insets.top + 12) }]}>
+        <View style={styles.header}>
+          <View style={{ flex: 1 }}>
+            <Text accessibilityRole="header" style={styles.headerTitle}>Komunitas Warga</Text>
+            <Text style={styles.headerSub}>
+              {community?.user_rt || user?.rt || 'RT.05'}, {community?.member_count || 1} warga terdaftar
+            </Text>
+          </View>
+          <LiveBadge label={realtimeConnected ? 'Terhubung' : 'Sinkron'} online={realtimeConnected} />
+        </View>
+
+        <View style={styles.tabs}>
+          {TABS.map((t) => {
+            const active = tab === t.key;
+            return (
+              <TouchableOpacity
+                key={t.key}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                style={[styles.tab, active && styles.tabActive, webPointer]}
+                onPress={() => setTab(t.key)}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.tabText, active && styles.tabTextActive]}>{t.label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </View>
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(96, insets.bottom + 84) },
+        ]}
         refreshControl={
           <RefreshControl refreshing={syncing} onRefresh={() => refreshAll()} colors={[Colors.primary]} />
         }
       >
-        {tab === 'feed' ? (
-          <>
-            <TouchableOpacity style={styles.composeBox} activeOpacity={0.85} onPress={() => setComposeOpen(true)}>
-              <Avatar initials={user?.avatar || 'WW'} color={Colors.teal} size={36} />
-              <View style={styles.composePlaceholder}>
-                <Text style={styles.composePlaceholderText}>Bagikan info atau aksi pilah sampahmu...</Text>
-              </View>
-              <View style={[styles.composeBtn, { backgroundColor: Colors.primary }]}>
-                <Text style={styles.composeBtnText}>Post</Text>
-              </View>
-            </TouchableOpacity>
+        <View style={styles.innerWrap}>
+          {syncError && !community ? (
+            <DataStateView
+              kind="error"
+              title="Gagal memuat data komunitas"
+              message={syncError}
+              actionLabel="Coba Lagi"
+              onAction={() => refreshAll()}
+            />
+          ) : null}
 
-            {feed.map((post) => (
-              <PostCard
-                key={post.id}
-                post={post}
-                onLike={toggleLike}
-                onOpenComments={(p) => setCommentPost(p)}
-              />
-            ))}
-          </>
-        ) : null}
+          {!community && syncing ? (
+            <DataStateView
+              kind="loading"
+              title="Memuat forum dan peringkat warga"
+              message="Mengambil diskusi terbaru, kompetisi RT, dan posisi poin..."
+            />
+          ) : null}
 
-        {tab === 'challenge' ? (
-          <>
-            <ChallengeCard challenge={challenge} />
-            <SectionHeader title="Tantangan Pribadi Aktif" />
-            {(challenge?.personal_challenges || []).map((c, i) => (
-              <View key={i} style={styles.challengeItemCard}>
-                <View style={styles.challengeItemLeft}>
-                  <View style={[styles.challengeItemIcon, { backgroundColor: c.color + '18' }]}>
-                    <Text style={{ fontSize: 22 }}>{c.emoji}</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.challengeItemTitle}>{c.title}</Text>
-                    <Text style={styles.challengeItemDesc}>{c.desc}</Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 }}>
-                      <ProgressBar value={c.progress} max={c.total} color={c.color} />
-                      <Text style={styles.challengeItemProg}>{c.progress}/{c.total}</Text>
+          {community && tab === 'feed' ? (
+            <>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Buat postingan baru di forum warga"
+                style={[styles.composeBox, webPointer]}
+                activeOpacity={0.85}
+                onPress={() => setComposeOpen(true)}
+              >
+                <Avatar
+                  userId={user?.id}
+                  name={user?.name}
+                  initials={user?.avatar || 'WW'}
+                  color={Colors.primary}
+                  size={38}
+                />
+                <View style={styles.composePlaceholder}>
+                  <Text style={styles.composePlaceholderText}>Bagikan info jadwal atau tips pilah...</Text>
+                </View>
+                <View style={styles.composeBtn}>
+                  <Text style={styles.composeBtnText}>Tulis</Text>
+                </View>
+              </TouchableOpacity>
+
+              {feed.length === 0 ? (
+                <DataStateView
+                  kind="empty"
+                  title="Belum ada diskusi warga"
+                  message="Jadilah warga pertama yang membagikan tips atau info penjemputan."
+                  actionLabel="Buat Postingan"
+                  onAction={() => setComposeOpen(true)}
+                />
+              ) : (
+                <View style={styles.feedBox}>
+                  {feed.map((post) => (
+                    <PostCard
+                      key={post.id}
+                      post={post}
+                      onLike={toggleLike}
+                      onOpenComments={(p) => setCommentPost(p)}
+                    />
+                  ))}
+                </View>
+              )}
+            </>
+          ) : null}
+
+          {community && tab === 'challenge' ? (
+            <>
+              <ChallengeCard challenge={challenge} />
+              <SectionHeader title="Tantangan Aktif" />
+              {(challenge?.personal_challenges || []).map((c, i) => (
+                <View key={i} style={styles.challengeItemCard}>
+                  <View style={styles.challengeItemLeft}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.challengeItemTitle}>{c.title}</Text>
+                      <Text style={styles.challengeItemDesc}>{c.desc}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
+                        <ProgressBar value={c.progress} max={c.total} color={c.color} />
+                        <Text style={[styles.challengeItemProg, styles.tabular]}>
+                          {c.progress}/{c.total}
+                        </Text>
+                      </View>
                     </View>
                   </View>
+                  <View style={styles.challengeItemPts}>
+                    <Text style={[styles.challengeItemPtsText, styles.tabular]}>+{c.pts}</Text>
+                    <Text style={styles.challengeItemPtsLabel}>pts</Text>
+                  </View>
                 </View>
-                <View style={[styles.challengeItemPts, { backgroundColor: c.color + '18' }]}>
-                  <Text style={[styles.challengeItemPtsText, { color: c.color }]}>+{c.pts}</Text>
-                  <Text style={[styles.challengeItemPtsLabel, { color: c.color }]}>pts</Text>
-                </View>
-              </View>
-            ))}
-          </>
-        ) : null}
+              ))}
+            </>
+          ) : null}
 
-        {tab === 'leaderboard' ? (
-          <>
-            <View style={styles.lbHeader}>
-              <Text style={styles.lbTitle}>Top Eco Heroes</Text>
-              <Text style={styles.lbSub}>
-                {user?.kelurahan || 'Kel. Medan Baru'} · Peringkat Real-time DB
-              </Text>
-            </View>
-            {leaderboard.rows.map((row) => (
-              <LeaderboardRow key={row.user_id} {...row} />
-            ))}
-            <View style={styles.lbFooterNote}>
-              <Text style={styles.lbFooterText}>
-                💡 Kamu berada di posisi #{leaderboard.my_rank} dari {leaderboard.total_members} warga terdaftar. Lakukan scan untuk naik peringkat!
-              </Text>
-            </View>
-          </>
-        ) : null}
+          {community && tab === 'leaderboard' ? (
+            <>
+              <View style={styles.lbHeader}>
+                <Text style={styles.lbTitle}>Top Eco Heroes</Text>
+                <Text style={styles.lbSub}>{user?.kelurahan || 'Kel. Medan Baru'}</Text>
+              </View>
+              <View style={styles.lbListBox}>
+                {leaderboard.rows.map((row, idx) => (
+                  <LeaderboardRow
+                    key={row.user_id}
+                    {...row}
+                    isLast={idx === leaderboard.rows.length - 1}
+                  />
+                ))}
+              </View>
+              <View style={styles.lbFooterNote}>
+                <Text style={styles.lbFooterText}>
+                  Posisi kamu saat ini #{leaderboard.my_rank} dari {leaderboard.total_members} warga terdaftar. Catat setoran di tab Scan untuk menaikkan peringkat.
+                </Text>
+              </View>
+            </>
+          ) : null}
+        </View>
       </ScrollView>
 
       {/* Compose Post Modal */}
-      <Modal visible={composeOpen} transparent animationType="fade">
+      <Modal
+        visible={composeOpen}
+        transparent
+        animationType={reducedMotion ? 'none' : 'fade'}
+        onRequestClose={() => setComposeOpen(false)}
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Buat Postingan Komunitas</Text>
+            <Text accessibilityRole="header" style={styles.modalTitle}>Buat Postingan Warga</Text>
+            <Text style={styles.fieldLabel}>Kategori Topik</Text>
             <View style={styles.tagRow}>
-              {POST_TAGS.map((tg) => (
-                <TouchableOpacity
-                  key={tg}
-                  style={[styles.tagChip, postTag === tg && styles.tagChipActive]}
-                  onPress={() => setPostTag(tg)}
-                >
-                  <Text style={[styles.tagChipText, postTag === tg && styles.tagChipTextActive]}>{tg}</Text>
-                </TouchableOpacity>
-              ))}
+              {POST_TAGS.map((tg) => {
+                const active = postTag === tg;
+                return (
+                  <TouchableOpacity
+                    key={tg}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={[styles.tagChip, active && styles.tagChipActive, webPointer]}
+                    onPress={() => setPostTag(tg)}
+                  >
+                    <Text style={[styles.tagChipText, active && styles.tagChipTextActive]}>{tg}</Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
+            <Text style={styles.fieldLabel}>Isi Pesan</Text>
             <TextInput
+              accessibilityLabel="Isi Pesan"
               style={styles.modalInput}
-              placeholder="Tulis info jadwal, tips pilah sampah, atau laporan komunitas..."
+              placeholder="Tulis info jadwal angkut, tips pilah sampah, atau laporan warga..."
+              placeholderTextColor={Colors.textMuted}
               multiline
               value={postText}
               onChangeText={setPostText}
             />
             <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancel} onPress={() => setComposeOpen(false)}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                style={[styles.modalCancel, webPointer]}
+                onPress={() => setComposeOpen(false)}
+              >
                 <Text style={styles.modalCancelText}>Batal</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.modalSave} onPress={handleCreatePost} disabled={posting}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                style={[styles.modalSave, webPointer]}
+                onPress={handleCreatePost}
+                disabled={posting}
+              >
                 <Text style={styles.modalSaveText}>{posting ? 'Mengirim...' : 'Publikasikan'}</Text>
               </TouchableOpacity>
             </View>
@@ -331,42 +438,71 @@ export default function CommunityScreen() {
       </Modal>
 
       {/* Comments Modal */}
-      <Modal visible={!!commentPost} transparent animationType="fade">
+      <Modal
+        visible={!!commentPost}
+        transparent
+        animationType={reducedMotion ? 'none' : 'fade'}
+        onRequestClose={() => setCommentPost(null)}
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <Text style={styles.modalTitle}>Komentar ({commentPost?.comments?.length || 0})</Text>
-              <TouchableOpacity onPress={() => setCommentPost(null)}>
-                <Text style={{ fontSize: 18, color: Colors.textMuted }}>✕</Text>
+            <View style={styles.commentModalHead}>
+              <Text accessibilityRole="header" style={styles.modalTitle}>
+                Komentar ({commentPost?.comments?.length || 0})
+              </Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Tutup jendela komentar"
+                style={[styles.closeModalBtn, webPointer]}
+                onPress={() => setCommentPost(null)}
+              >
+                <Text style={styles.closeModalText}>Tutup</Text>
               </TouchableOpacity>
             </View>
+
             <ScrollView style={{ maxHeight: 220, marginBottom: 12 }}>
               {(commentPost?.comments || []).length === 0 ? (
-                <Text style={{ fontSize: 13, color: Colors.textMuted, paddingVertical: 12 }}>
-                  Belum ada komentar. Jadilah yang pertama!
+                <Text style={styles.noCommentsText}>
+                  Belum ada komentar. Tulis komentar pertamamu di bawah.
                 </Text>
               ) : (
                 (commentPost?.comments || []).map((c) => (
                   <View key={c.id} style={styles.commentRow}>
-                    <Text style={styles.commentAuthor}>
-                      {c.author} <Text style={styles.commentTime}>· {c.time}</Text>
-                    </Text>
-                    <Text style={styles.commentText}>{c.content}</Text>
+                    <Avatar
+                      userId={c.user_id}
+                      name={c.author}
+                      initials={c.initials}
+                      color={Colors.primary}
+                      size={28}
+                    />
+                    <View style={styles.commentBody}>
+                      <Text style={styles.commentAuthor}>
+                        {c.author} <Text style={styles.commentTime}>({c.time})</Text>
+                      </Text>
+                      <Text style={styles.commentText}>{c.content}</Text>
+                    </View>
                   </View>
                 ))
               )}
             </ScrollView>
+
+            <Text style={styles.fieldLabel}>Tulis Komentar</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TextInput
-                style={[styles.modalInput, { flex: 1, height: 44, marginBottom: 0 }]}
-                placeholder="Tulis komentar..."
+                accessibilityLabel="Tulis Komentar"
+                style={[styles.modalInput, { flex: 1, height: 48, marginBottom: 0 }]}
+                placeholder="Ketik balasan..."
+                placeholderTextColor={Colors.textMuted}
                 value={commentText}
                 onChangeText={setCommentText}
               />
-              <TouchableOpacity style={styles.sendCommentBtn} onPress={handleSendComment} disabled={commenting}>
-                <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>
-                  {commenting ? '...' : 'Kirim'}
-                </Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                style={[styles.sendCommentBtn, webPointer]}
+                onPress={handleSendComment}
+                disabled={commenting}
+              >
+                <Text style={styles.sendCommentText}>{commenting ? '...' : 'Kirim'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -378,190 +514,251 @@ export default function CommunityScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
+  tabular: { fontVariant: ['tabular-nums'] },
+  headerWrap: {
+    alignItems: 'center',
+    paddingHorizontal: Spacing.lg,
+    backgroundColor: Colors.background,
+  },
   header: {
+    width: '100%',
+    maxWidth: 720,
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
-    paddingTop: 52,
-    paddingBottom: Spacing.md,
-    backgroundColor: Colors.background,
+    marginBottom: Spacing.md,
+    gap: 8,
   },
-  headerTitle: { fontSize: Typography.fontSizeXL, fontWeight: Typography.weightBold, color: Colors.textPrimary },
-  headerSub: { fontSize: Typography.fontSizeSM, color: Colors.textMuted, marginTop: 2 },
+  headerTitle: { fontFamily: FontFamily.extraBold, fontSize: Typography.fontSize2XL, color: Colors.textPrimary, includeFontPadding: false },
+  headerSub: { fontFamily: FontFamily.regular, fontSize: Typography.fontSizeSM, color: Colors.textMuted, marginTop: 2, includeFontPadding: false },
 
   tabs: {
+    width: '100%',
+    maxWidth: 720,
     flexDirection: 'row',
-    paddingHorizontal: Spacing.lg,
-    gap: Spacing.sm,
+    gap: 8,
     marginBottom: Spacing.sm,
   },
   tab: {
     flex: 1,
-    paddingVertical: 8,
+    minHeight: 44,
+    justifyContent: 'center',
     borderRadius: Radius.md,
-    backgroundColor: Colors.surfaceAlt,
+    backgroundColor: Colors.surface,
     alignItems: 'center',
-    borderWidth: 0.5,
-    borderColor: Colors.border,
+    borderWidth: 1,
+    borderColor: Colors.borderControl,
   },
-  tabActive: { backgroundColor: Colors.primarySoft, borderColor: Colors.primaryMid },
-  tabText: { fontSize: Typography.fontSizeXS, color: Colors.textMuted, fontWeight: Typography.weightMedium },
-  tabTextActive: { color: Colors.primary, fontWeight: Typography.weightBold },
+  tabActive: { backgroundColor: Colors.primarySoft, borderColor: Colors.primary, borderWidth: 2 },
+  tabText: { fontFamily: FontFamily.semiBold, fontSize: Typography.fontSizeSM, color: Colors.textSecondary, includeFontPadding: false },
+  tabTextActive: { fontFamily: FontFamily.bold, color: Colors.primary },
 
-  content: { padding: Spacing.lg, paddingBottom: 100 },
+  content: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.sm, alignItems: 'center' },
+  innerWrap: { width: '100%', maxWidth: 720 },
 
   composeBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
-    backgroundColor: Colors.white,
+    backgroundColor: Colors.surface,
     borderRadius: Radius.lg,
     padding: Spacing.md,
+    minHeight: 60,
     marginBottom: Spacing.md,
-    borderWidth: 0.5,
-    borderColor: Colors.border,
-    ...Shadow.sm,
+    borderWidth: 1,
+    borderColor: Colors.borderControl,
   },
   composePlaceholder: {
     flex: 1,
-    paddingVertical: 6,
+    paddingVertical: 8,
     paddingHorizontal: Spacing.sm,
-    backgroundColor: Colors.surfaceAlt,
+    backgroundColor: Colors.background,
+    borderRadius: Radius.sm,
+  },
+  composePlaceholderText: { fontFamily: FontFamily.regular, fontSize: Typography.fontSizeSM, color: Colors.textMuted, includeFontPadding: false },
+  composeBtn: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 14,
+    minHeight: 44,
+    flexShrink: 0,
+    justifyContent: 'center',
     borderRadius: Radius.md,
   },
-  composePlaceholderText: { fontSize: Typography.fontSizeSM, color: Colors.textMuted },
-  composeBtn: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: Radius.md },
-  composeBtnText: { fontSize: Typography.fontSizeSM, color: Colors.white, fontWeight: Typography.weightSemiBold },
+  composeBtnText: { fontFamily: FontFamily.bold, fontSize: Typography.fontSizeSM, color: Colors.white, includeFontPadding: false },
 
+  feedBox: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    overflow: 'hidden',
+  },
   postCard: {
-    backgroundColor: Colors.white,
-    borderRadius: Radius.xl,
     padding: Spacing.lg,
-    marginBottom: Spacing.md,
-    borderWidth: 0.5,
-    borderColor: Colors.border,
-    ...Shadow.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.borderLight,
   },
-  postHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, marginBottom: Spacing.md },
-  postAuthor: { fontSize: Typography.fontSizeMD, fontWeight: Typography.weightSemiBold, color: Colors.textPrimary },
-  postMeta: { fontSize: Typography.fontSizeXS, color: Colors.textMuted, marginTop: 2 },
-  trendBadge: {
-    backgroundColor: Colors.amberSoft,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: Radius.full,
-    borderWidth: 0.5,
-    borderColor: Colors.amberLight,
-  },
-  trendText: { fontSize: 10, color: Colors.amber, fontWeight: Typography.weightSemiBold },
-  postContent: {
-    fontSize: Typography.fontSizeSM,
-    color: Colors.textSecondary,
-    lineHeight: 20,
-    marginBottom: Spacing.md,
-  },
-  postFooter: { flexDirection: 'row', gap: Spacing.sm },
-  reactBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: Radius.md,
-    borderWidth: 0.5,
-    borderColor: Colors.border,
+  postHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, marginBottom: Spacing.sm },
+  postAuthorRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  postAuthor: { fontFamily: FontFamily.bold, fontSize: Typography.fontSizeMD, color: Colors.textPrimary, includeFontPadding: false },
+  postMeta: { fontFamily: FontFamily.regular, fontSize: Typography.fontSizeXS, color: Colors.textMuted, marginTop: 2, includeFontPadding: false },
+  tagBadge: {
     backgroundColor: Colors.surfaceAlt,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: Radius.sm,
   },
-  reactIcon: { fontSize: 13 },
-  reactCount: { fontSize: Typography.fontSizeXS, color: Colors.textMuted, fontWeight: Typography.weightMedium },
+  tagBadgeText: { fontFamily: FontFamily.semiBold, fontSize: 11, color: Colors.textSecondary, includeFontPadding: false },
+  trendBadge: {
+    backgroundColor: Colors.accentSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Colors.accentBorder,
+  },
+  trendText: { fontFamily: FontFamily.bold, fontSize: 11, color: Colors.accent, includeFontPadding: false },
+  postContent: {
+    fontFamily: FontFamily.regular,
+    fontSize: Typography.fontSizeMD,
+    color: Colors.textPrimary,
+    lineHeight: 21,
+    marginBottom: Spacing.md,
+    includeFontPadding: false,
+  },
+  postFooter: { flexDirection: 'row', gap: 10 },
+  reactBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.borderControl,
+    backgroundColor: Colors.background,
+  },
+  reactBtnLiked: {
+    backgroundColor: Colors.primarySoft,
+    borderColor: Colors.primary,
+  },
+  reactLabel: { fontFamily: FontFamily.bold, fontSize: Typography.fontSizeXS, color: Colors.textPrimary, includeFontPadding: false },
+  reactLabelLiked: { color: Colors.primary },
 
-  challengeCard: { borderRadius: Radius.xl, padding: Spacing.lg, marginBottom: Spacing.lg, ...Shadow.lg },
-  challengeTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: Spacing.lg },
-  challengeLabel: { fontSize: Typography.fontSizeXS, color: 'rgba(255,255,255,0.65)', fontWeight: Typography.weightMedium },
-  challengeTitle: { fontSize: Typography.fontSizeXL, fontWeight: Typography.weightBlack, color: Colors.white, marginTop: 2 },
-  challengeSub: { fontSize: Typography.fontSizeSM, color: 'rgba(255,255,255,0.75)', marginTop: 2 },
-  trophyBox: { alignItems: 'center' },
-  challengeScores: { marginBottom: Spacing.md },
-  teamName: { fontSize: Typography.fontSizeSM, color: 'rgba(255,255,255,0.8)', fontWeight: Typography.weightMedium },
-  teamKg: { fontSize: Typography.fontSizeSM, color: Colors.white, fontWeight: Typography.weightBold },
-  challengeFooter: { paddingTop: Spacing.sm, borderTopWidth: 0.5, borderTopColor: 'rgba(255,255,255,0.15)' },
-  challengeFooterText: { fontSize: Typography.fontSizeXS, color: 'rgba(255,255,255,0.7)' },
+  challengeCard: { borderRadius: Radius.lg, padding: Spacing.lg, marginBottom: Spacing.lg, ...Shadow.md },
+  challengeLabel: { fontFamily: FontFamily.bold, fontSize: Typography.fontSizeXS, color: Colors.textInverseMuted, includeFontPadding: false },
+  challengeTitle: { fontFamily: FontFamily.extraBold, fontSize: Typography.fontSizeXL, color: Colors.white, marginTop: 4, includeFontPadding: false },
+  challengeSub: { fontFamily: FontFamily.regular, fontSize: Typography.fontSizeSM, color: Colors.textInverseMuted, marginTop: 4, lineHeight: 19, includeFontPadding: false },
+  challengeScores: { marginTop: Spacing.lg, marginBottom: Spacing.sm },
+  teamName: { fontFamily: FontFamily.semiBold, fontSize: Typography.fontSizeSM, color: Colors.white, includeFontPadding: false },
+  teamKg: { fontFamily: FontFamily.bold, fontSize: Typography.fontSizeSM, color: Colors.white, includeFontPadding: false },
+  challengeFooter: { paddingTop: Spacing.sm, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.22)' },
+  challengeFooterText: { fontFamily: FontFamily.regular, fontSize: Typography.fontSizeXS, color: Colors.textInverseMuted, includeFontPadding: false },
 
   challengeItemCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.white,
+    backgroundColor: Colors.surface,
     borderRadius: Radius.lg,
     padding: Spacing.md,
     marginBottom: Spacing.sm,
-    borderWidth: 0.5,
+    borderWidth: 1,
     borderColor: Colors.border,
-    ...Shadow.sm,
   },
-  challengeItemLeft: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.md },
-  challengeItemIcon: { width: 44, height: 44, borderRadius: Radius.md, alignItems: 'center', justifyContent: 'center' },
-  challengeItemTitle: { fontSize: Typography.fontSizeSM, fontWeight: Typography.weightSemiBold, color: Colors.textPrimary },
-  challengeItemDesc: { fontSize: Typography.fontSizeXS, color: Colors.textMuted, marginTop: 2, lineHeight: 16 },
-  challengeItemProg: { fontSize: Typography.fontSizeXS, color: Colors.textMuted, width: 34 },
-  challengeItemPts: { alignItems: 'center', padding: 8, borderRadius: Radius.md, marginLeft: Spacing.sm },
-  challengeItemPtsText: { fontSize: Typography.fontSizeMD, fontWeight: Typography.weightBlack },
-  challengeItemPtsLabel: { fontSize: 9, fontWeight: Typography.weightMedium },
+  challengeItemLeft: { flex: 1, flexDirection: 'row', alignItems: 'flex-start' },
+  challengeItemTitle: { fontFamily: FontFamily.bold, fontSize: Typography.fontSizeMD, color: Colors.textPrimary, includeFontPadding: false },
+  challengeItemDesc: { fontFamily: FontFamily.regular, fontSize: Typography.fontSizeXS, color: Colors.textMuted, marginTop: 2, lineHeight: 18, includeFontPadding: false },
+  challengeItemProg: { fontFamily: FontFamily.bold, fontSize: Typography.fontSizeXS, color: Colors.textSecondary, minWidth: 38, includeFontPadding: false },
+  challengeItemPts: {
+    alignItems: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: Radius.md,
+    marginLeft: Spacing.sm,
+    backgroundColor: Colors.accentSoft,
+    borderWidth: 1,
+    borderColor: Colors.accentBorder,
+  },
+  challengeItemPtsText: { fontFamily: FontFamily.extraBold, fontSize: Typography.fontSizeMD, color: Colors.accent, includeFontPadding: false },
+  challengeItemPtsLabel: { fontFamily: FontFamily.bold, fontSize: 10, color: Colors.accent, includeFontPadding: false },
 
   lbHeader: { marginBottom: Spacing.md },
-  lbTitle: { fontSize: Typography.fontSizeXL, fontWeight: Typography.weightBold, color: Colors.textPrimary },
-  lbSub: { fontSize: Typography.fontSizeSM, color: Colors.textMuted, marginTop: 2 },
+  lbTitle: { fontFamily: FontFamily.bold, fontSize: Typography.fontSizeXL, color: Colors.textPrimary, includeFontPadding: false },
+  lbSub: { fontFamily: FontFamily.regular, fontSize: Typography.fontSizeSM, color: Colors.textMuted, marginTop: 2, includeFontPadding: false },
+  lbListBox: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    overflow: 'hidden',
+  },
   lbRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.md,
-    backgroundColor: Colors.white,
-    borderRadius: Radius.lg,
     padding: Spacing.md,
-    marginBottom: Spacing.sm,
-    borderWidth: 0.5,
-    borderColor: Colors.border,
+    minHeight: 60,
   },
-  lbRowYou: { backgroundColor: Colors.primarySoft, borderColor: Colors.primaryMid },
-  lbRank: { fontSize: Typography.fontSizeLG, width: 30, textAlign: 'center' },
-  lbName: { fontSize: Typography.fontSizeSM, color: Colors.textPrimary, fontWeight: Typography.weightMedium },
-  lbRt: { fontSize: 11, color: Colors.textMuted },
-  lbPts: { fontSize: Typography.fontSizeSM, fontWeight: Typography.weightBold, color: Colors.primary },
+  lbRowBorder: { borderBottomWidth: 1, borderBottomColor: Colors.borderLight },
+  lbRowYou: { backgroundColor: Colors.primarySoft },
+  lbRankBadge: {
+    width: 34,
+    height: 28,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.surfaceAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lbRankTop: { backgroundColor: Colors.accentSoft, borderWidth: 1, borderColor: Colors.accentBorder },
+  lbRank: { fontFamily: FontFamily.extraBold, fontSize: 12, color: Colors.textSecondary, includeFontPadding: false },
+  lbRankTopText: { color: Colors.accent },
+  lbName: { fontFamily: FontFamily.semiBold, fontSize: Typography.fontSizeSM, color: Colors.textPrimary, includeFontPadding: false },
+  lbRt: { fontFamily: FontFamily.regular, fontSize: Typography.fontSizeXS, color: Colors.textMuted, includeFontPadding: false },
+  lbPts: { fontFamily: FontFamily.bold, fontSize: Typography.fontSizeSM, color: Colors.primary, flexShrink: 0, includeFontPadding: false },
   lbFooterNote: {
-    backgroundColor: Colors.amberSoft,
+    backgroundColor: Colors.accentSoft,
     borderRadius: Radius.lg,
     padding: Spacing.md,
-    marginTop: Spacing.sm,
-    borderWidth: 0.5,
-    borderColor: Colors.amberLight,
+    marginTop: Spacing.md,
+    borderWidth: 1,
+    borderColor: Colors.accentBorder,
   },
-  lbFooterText: { fontSize: Typography.fontSizeSM, color: Colors.warning, fontWeight: Typography.weightMedium, lineHeight: 18 },
+  lbFooterText: { fontFamily: FontFamily.medium, fontSize: Typography.fontSizeSM, color: Colors.textPrimary, lineHeight: 19, includeFontPadding: false },
 
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: 'rgba(20, 34, 23, 0.55)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
   },
-  modalCard: { width: '100%', backgroundColor: '#fff', borderRadius: 20, padding: 20 },
-  modalTitle: { fontSize: 17, fontWeight: '700', color: Colors.textPrimary, marginBottom: 10 },
-  tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
-  tagChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: Radius.full,
-    backgroundColor: Colors.surfaceAlt,
+  modalCard: {
+    width: '100%',
+    maxWidth: 460,
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
+    padding: 20,
+    ...Shadow.lg,
   },
-  tagChipActive: { backgroundColor: Colors.primarySoft },
-  tagChipText: { fontSize: 12, color: Colors.textMuted },
+  modalTitle: { fontSize: 17, fontWeight: '800', color: Colors.textPrimary, marginBottom: 10 },
+  fieldLabel: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary, marginBottom: 6 },
+  tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  tagChip: {
+    paddingHorizontal: 12,
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: Radius.md,
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.borderControl,
+  },
+  tagChipActive: { backgroundColor: Colors.primarySoft, borderColor: Colors.primary, borderWidth: 2 },
+  tagChipText: { fontSize: 12, color: Colors.textSecondary, fontWeight: '600' },
   tagChipTextActive: { color: Colors.primary, fontWeight: '700' },
   modalInput: {
     borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
+    borderColor: Colors.borderControl,
+    borderRadius: Radius.md,
     padding: 12,
-    height: 100,
+    minHeight: 100,
     textAlignVertical: 'top',
     fontSize: 14,
     color: Colors.textPrimary,
@@ -570,33 +767,57 @@ const styles = StyleSheet.create({
   modalActions: { flexDirection: 'row', gap: 10 },
   modalCancel: {
     flex: 1,
-    paddingVertical: 12,
-    borderRadius: 10,
+    minHeight: 48,
+    borderRadius: Radius.md,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Colors.borderControl,
     alignItems: 'center',
-  },
-  modalCancelText: { fontSize: 13, color: Colors.textSecondary, fontWeight: '600' },
-  modalSave: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 10,
-    backgroundColor: Colors.primary,
-    alignItems: 'center',
-  },
-  modalSaveText: { fontSize: 13, color: '#fff', fontWeight: '700' },
-  commentRow: {
-    paddingVertical: 8,
-    borderBottomWidth: 0.5,
-    borderBottomColor: Colors.borderLight,
-  },
-  commentAuthor: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary },
-  commentTime: { fontWeight: '400', color: Colors.textMuted },
-  commentText: { fontSize: 13, color: Colors.textSecondary, marginTop: 2 },
-  sendCommentBtn: {
-    backgroundColor: Colors.primary,
-    borderRadius: 10,
-    paddingHorizontal: 16,
     justifyContent: 'center',
   },
+  modalCancelText: { fontSize: 14, color: Colors.textPrimary, fontWeight: '700' },
+  modalSave: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.primaryDark,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalSaveText: { fontSize: 14, color: Colors.white, fontWeight: '700' },
+
+  commentModalHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  closeModalBtn: {
+    minHeight: 44,
+    minWidth: 56,
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+  },
+  closeModalText: { fontSize: 13, fontWeight: '700', color: Colors.primary },
+  noCommentsText: { fontSize: 13, color: Colors.textMuted, paddingVertical: 12 },
+  commentRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.borderLight,
+  },
+  commentBody: { flex: 1 },
+  commentAuthor: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
+  commentTime: { fontWeight: '400', color: Colors.textMuted },
+  commentText: { fontSize: 13, color: Colors.textSecondary, marginTop: 3, lineHeight: 19 },
+  sendCommentBtn: {
+    backgroundColor: Colors.primaryDark,
+    borderRadius: Radius.md,
+    paddingHorizontal: 18,
+    minHeight: 48,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  sendCommentText: { color: Colors.white, fontWeight: '700', fontSize: 13 },
 });

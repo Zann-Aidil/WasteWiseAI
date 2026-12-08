@@ -20,6 +20,9 @@ export function WasteWiseProvider({ children }) {
   const [syncError, setSyncError] = useState('');
 
   const periodRef = useRef(analyticsPeriod);
+  const inFlightRefreshRef = useRef(null);
+  const lastLocalSyncRef = useRef(0);
+
   useEffect(() => {
     periodRef.current = analyticsPeriod;
   }, [analyticsPeriod]);
@@ -35,37 +38,49 @@ export function WasteWiseProvider({ children }) {
   }, []);
 
   const refreshAll = useCallback(async (periodOverride) => {
-    if (!userId) return;
+    if (!userId) return null;
+    if (inFlightRefreshRef.current) {
+      return inFlightRefreshRef.current;
+    }
+
     setSyncing(true);
     setSyncError('');
-    try {
-      const targetPeriod = periodOverride || periodRef.current;
-      const [cats, dash, mapRes, commRes, rewRes, anaRes] = await Promise.all([
-        apiFetch('/api/categories', { skipAuth: true }),
-        apiFetch('/api/dashboard'),
-        apiFetch('/api/map/markers'),
-        apiFetch('/api/community'),
-        apiFetch('/api/rewards'),
-        apiFetch(`/api/analytics?period=${encodeURIComponent(targetPeriod)}`),
-      ]);
-      setCategories(cats || []);
-      setDashboard(dash);
-      if (dash?.user) updateUser(dash.user);
-      setMapData(mapRes);
-      setCommunity(commRes);
-      setRewardsData(rewRes);
-      setAnalytics(anaRes);
-    } catch (err) {
-      setSyncError(err.message || 'Gagal menyinkronkan data dengan FastAPI.');
-    } finally {
-      setSyncing(false);
-    }
+
+    const task = (async () => {
+      try {
+        const targetPeriod = periodOverride || periodRef.current;
+        const [cats, dash, mapRes, commRes, rewRes, anaRes] = await Promise.all([
+          apiFetch('/api/categories', { skipAuth: true }),
+          apiFetch('/api/dashboard'),
+          apiFetch('/api/map/markers'),
+          apiFetch('/api/community'),
+          apiFetch('/api/rewards'),
+          apiFetch(`/api/analytics?period=${encodeURIComponent(targetPeriod)}`),
+        ]);
+        setCategories(cats || []);
+        setDashboard(dash);
+        if (dash?.user) updateUser(dash.user);
+        setMapData(mapRes);
+        setCommunity(commRes);
+        setRewardsData(rewRes);
+        setAnalytics(anaRes);
+        lastLocalSyncRef.current = Date.now();
+      } catch (err) {
+        setSyncError(err.message || 'Gagal menyinkronkan data dengan server.');
+      } finally {
+        inFlightRefreshRef.current = null;
+        setSyncing(false);
+      }
+    })();
+
+    inFlightRefreshRef.current = task;
+    return task;
   }, [userId, updateUser]);
 
-  // Fetch public waste categories on mount
+  // Fetch public waste categories on mount (short timeout when server offline)
   useEffect(() => {
     let active = true;
-    apiFetch('/api/categories', { skipAuth: true })
+    apiFetch('/api/categories', { skipAuth: true, timeoutMs: 3500 })
       .then((data) => {
         if (active) setCategories(data || []);
       })
@@ -91,6 +106,9 @@ export function WasteWiseProvider({ children }) {
     openRealtimeSocket(
       (msg) => {
         if (active && msg?.event === 'data_updated') {
+          if (Date.now() - lastLocalSyncRef.current < 2000) {
+            return;
+          }
           refreshAll();
           refreshUser();
         }
@@ -130,12 +148,31 @@ export function WasteWiseProvider({ children }) {
     return result;
   };
 
-  const redeemReward = async (rewardId) => {
+  const redeemReward = async (payloadOrId) => {
+    const body =
+      typeof payloadOrId === 'object' && payloadOrId !== null
+        ? {
+            reward_id: Number(payloadOrId.reward_id),
+            quantity: Number(payloadOrId.quantity || 1),
+            target_account: payloadOrId.target_account || '',
+            redemption_note: payloadOrId.redemption_note || '',
+          }
+        : { reward_id: Number(payloadOrId), quantity: 1 };
+
     const result = await apiFetch('/api/rewards/redeem', {
       method: 'POST',
-      body: { reward_id: Number(rewardId) },
+      body,
     });
     if (result?.user) updateUser(result.user);
+    await refreshAll();
+    return result;
+  };
+
+  const markVoucherUsed = async (redemptionId, note = '') => {
+    const result = await apiFetch(`/api/rewards/redemptions/${redemptionId}/use`, {
+      method: 'POST',
+      body: { note },
+    });
     await refreshAll();
     return result;
   };
@@ -201,6 +238,7 @@ export function WasteWiseProvider({ children }) {
         lookupScanCode,
         submitScan,
         redeemReward,
+        markVoucherUsed,
         createPost,
         toggleLike,
         addComment,

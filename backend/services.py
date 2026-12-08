@@ -149,7 +149,7 @@ def advance_user_missions(
                     tx_type="earn",
                     amount=mission.points_reward,
                     title=f"Bonus Misi: {mission.title}",
-                    emoji="🎯",
+                    emoji="MISI",
                     reference_type="mission",
                     reference_id=mission.id,
                 )
@@ -205,7 +205,7 @@ def record_scan_transaction(
             tx_type="earn",
             amount=points_earned,
             title=f"Scan {item_name.strip()} ({round(weight_kg, 2)} kg)",
-            emoji=category.emoji,
+            emoji=category.short_label,
             reference_type="scan",
             reference_id=scan.id,
         )
@@ -360,7 +360,7 @@ def lookup_barcode_suggestion(db: Session, code: str) -> dict:
             "item_name": "Kemasan Botol Plastik PET",
             "suggested_weight_kg": 0.3,
             "category": serialize_category(cat) if cat else None,
-            "note": "Barcode kemasan terdeteksi — disarankan kategori Plastik.",
+            "note": "Barcode kemasan terdeteksi: disarankan kategori Plastik.",
         }
 
     default_cat = categories.get("plastik") or next(iter(categories.values()), None)

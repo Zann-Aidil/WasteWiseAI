@@ -12,7 +12,7 @@ from services import advance_user_missions, format_relative_time, generate_avata
 
 router = APIRouter(prefix="/api/community", tags=["Community"])
 
-AVATAR_COLORS = ["#00897B", "#F59E0B", "#7C3AED", "#2563EB", "#2D7A3A", "#EF4444"]
+AVATAR_COLORS = ["#1E6B34", "#9A5B00", "#1D4ED8", "#B91C1C", "#144519", "#36493A"]
 
 
 def _serialize_post(db: Session, post: CommunityPost, current_user_id: int) -> dict:
@@ -29,9 +29,10 @@ def _serialize_post(db: Session, post: CommunityPost, current_user_id: int) -> d
     color = AVATAR_COLORS[(author.id if author else post.id) % len(AVATAR_COLORS)]
     return {
         "id": str(post.id),
+        "user_id": post.user_id,
         "author": author.name if author else "Warga WasteWise",
         "initials": (author.avatar if author and author.avatar else generate_avatar(author.name if author else "WW")),
-        "role": f"{author.level_name} · {author.rt}" if author else "Warga",
+        "role": f"{author.level_name}, {author.rt}" if author else "Warga",
         "time": format_relative_time(post.created_at),
         "content": post.content,
         "tag": post.tag,
@@ -41,6 +42,7 @@ def _serialize_post(db: Session, post: CommunityPost, current_user_id: int) -> d
         "comments": [
             {
                 "id": c.id,
+                "user_id": c.user_id,
                 "author": cu.name,
                 "initials": cu.avatar or generate_avatar(cu.name),
                 "content": c.content,
@@ -61,7 +63,6 @@ def get_community_overview(
     posts = db.query(CommunityPost).order_by(CommunityPost.created_at.desc()).all()
     feed = [_serialize_post(db, p, current_user.id) for p in posts]
 
-    # Leaderboard from real users ordered by green_points
     users = db.query(User).order_by(User.green_points.desc(), User.xp.desc()).all()
     leaderboard = []
     my_rank = 1
@@ -80,7 +81,6 @@ def get_community_overview(
             "isYou": is_you,
         })
 
-    # RT Competition computed dynamically from ScanLog joined with User
     rt_totals: dict[str, float] = {}
     scan_rows = db.query(ScanLog.weight_kg, User.rt).join(User, ScanLog.user_id == User.id).all()
     for kg, rt in scan_rows:
@@ -94,17 +94,17 @@ def get_community_overview(
         rt_totals["RT.06"] = 0.0
 
     sorted_rts = sorted(rt_totals.items(), key=lambda x: x[1], reverse=True)
+    target_kg = max(30.0, *(kg for _, kg in sorted_rts[:3]))
     challenge_teams = [
         {
             "name": f"{rt_name} (Anda)" if rt_name == user_rt else rt_name,
             "kg": kg,
-            "max": 30.0,
+            "max": target_kg,
             "isYou": rt_name == user_rt,
         }
         for rt_name, kg in sorted_rts[:3]
     ]
 
-    # Personal community challenges derived from user's real scans
     my_scans = db.query(ScanLog).filter(ScanLog.user_id == current_user.id).all()
     my_total_kg = round(sum(s.weight_kg for s in my_scans), 2)
     my_scan_count = len(my_scans)
@@ -114,28 +114,28 @@ def get_community_overview(
         "user_rt": user_rt,
         "feed": feed,
         "challenge": {
-            "title": "Kompetisi RT Terhijau",
-            "subtitle": "Dihitung real-time dari setiap scan warga",
-            "target_kg": 30.0,
+            "title": "Kompetisi Pemilahan Antar-RT",
+            "subtitle": "Total berat terpilah dihitung langsung dari catatan scan warga",
+            "target_kg": target_kg,
             "teams": challenge_teams,
             "personal_challenges": [
                 {
-                    "emoji": "🌿",
+                    "emoji": "SCN",
                     "title": "Pilah Rutin Mingguan",
-                    "desc": "Catat minimal 5 aktivitas scan sampah melalui WasteWise",
+                    "desc": "Catat minimal 5 kali setoran sampah melalui WasteWise",
                     "pts": 200,
                     "progress": min(my_scan_count, 5),
                     "total": 5,
-                    "color": "#2D7A3A",
+                    "color": "#1E6B34",
                 },
                 {
-                    "emoji": "♻️",
-                    "title": "Pejuang Daur Ulang",
-                    "desc": "Kumpulkan total 5 kg sampah terpilah yang tercatat di DB",
+                    "emoji": "KG",
+                    "title": "Target Berat Terpilah",
+                    "desc": "Kumpulkan total 5 kg sampah terpilah yang tercatat di sistem",
                     "pts": 300,
                     "progress": min(my_total_kg, 5.0),
                     "total": 5.0,
-                    "color": "#2563EB",
+                    "color": "#1D4ED8",
                 },
             ],
         },
