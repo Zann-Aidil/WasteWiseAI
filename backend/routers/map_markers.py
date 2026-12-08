@@ -65,7 +65,7 @@ def get_map_overview(
         "alert": {
             "title": f"{len(active_hotspots)} titik hotspot aktif terpantau",
             "message": (
-                active_hotspots[0].name + " — " + (active_hotspots[0].description or "Perlu penanganan armada.")
+                f"{active_hotspots[0].name}: {active_hotspots[0].description or 'Perlu penanganan armada.'}"
                 if active_hotspots
                 else "Semua titik hotspot di area terpantau aman dan terkendali."
             ),
